@@ -43,7 +43,6 @@ services:
     build: .
     container_name: movie-app
     restart: unless-stopped
-    user: "1000:1000"
     dns:
       - 8.8.8.8
       - 8.8.4.4
@@ -84,6 +83,7 @@ services:
       dockerfile: Dockerfile
     container_name: movie-media-manager
     restart: unless-stopped
+    user: "1000:1000"
     ports:
       - "5687:5687"
     environment:
@@ -98,7 +98,11 @@ services:
       - JELLYFIN_TOKEN=ec6627aa89a4485fa41f7235ca3b1656
     volumes:
       - ./download:/media/download
-      - /mnt/resources/media/movies:/media/library
+      - type: bind
+        source: /mnt/Resources/media/movies
+        target: /media/library
+        bind:
+          propagation: rslave
     depends_on:
       postgres:
         condition: service_healthy
@@ -109,6 +113,7 @@ services:
       dockerfile: Dockerfile
     container_name: movie-media-worker
     restart: unless-stopped
+    user: "1000:1000"
     command: ["python3", "-u", "worker.py"]
     environment:
       - DATABASE_URL=postgresql://movieuser:moviepass@postgres:5432/moviedownloader
@@ -116,7 +121,11 @@ services:
       - OPTIMISE_DIR=/media/library
       - PYTHONUNBUFFERED=1
     volumes:
-      - /mnt/resources/media/movies:/media/library
+      - type: bind
+        source: /mnt/Resources/media/movies
+        target: /media/library
+        bind:
+          propagation: rslave
     depends_on:
       postgres:
         condition: service_healthy

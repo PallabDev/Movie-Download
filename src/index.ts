@@ -93,6 +93,18 @@ try {
             jellyfin_exists BOOLEAN DEFAULT FALSE,
             created_at TIMESTAMP DEFAULT NOW() NOT NULL,
             updated_at TIMESTAMP DEFAULT NOW() NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS scraper_sources (
+            id SERIAL PRIMARY KEY,
+            name VARCHAR(100) NOT NULL,
+            type VARCHAR(50) NOT NULL DEFAULT 'custom',
+            base_url TEXT NOT NULL,
+            enabled BOOLEAN DEFAULT TRUE NOT NULL,
+            priority INTEGER DEFAULT 1 NOT NULL,
+            headers JSONB,
+            metadata JSONB,
+            created_at TIMESTAMP DEFAULT NOW() NOT NULL,
+            updated_at TIMESTAMP DEFAULT NOW() NOT NULL
         )
     `);
     await db.execute(sql`
