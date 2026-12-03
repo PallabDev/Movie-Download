@@ -3798,14 +3798,14 @@ function saveReleasesSessionCache() {
             scrollTop: releasesState.savedScrollTop,
             filtersKey: getReleasesFiltersKey()
         };
-        sessionStorage.setItem('releases_catalog_cache', JSON.stringify(cache));
+        sessionStorage.setItem('releases_catalog_cache_v2', JSON.stringify(cache));
         sessionStorage.setItem('releases_saved_scroll', String(releasesState.savedScrollTop));
     } catch {}
 }
 
 function loadReleasesSessionCache() {
     try {
-        const raw = sessionStorage.getItem('releases_catalog_cache');
+        const raw = sessionStorage.getItem('releases_catalog_cache_v2');
         if (!raw) return null;
         const cache = JSON.parse(raw);
         if (!cache || cache.filtersKey !== getReleasesFiltersKey()) {
@@ -3819,6 +3819,7 @@ function loadReleasesSessionCache() {
 
 function clearReleasesSessionCache() {
     try {
+        sessionStorage.removeItem('releases_catalog_cache_v2');
         sessionStorage.removeItem('releases_catalog_cache');
         sessionStorage.removeItem('releases_saved_scroll');
     } catch {}
