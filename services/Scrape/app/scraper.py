@@ -1178,6 +1178,73 @@ class CloudflareScraper:
         return [r for r in raw_results if isinstance(r, dict) and r.get("total_servers", 0) > 0]
 
     @classmethod
+    async def _safe_fetch_page_or_file(
+        cls,
+        session: AsyncSession,
+        url: str,
+        headers: Dict[str, str],
+        timeout: int = DEFAULT_TIMEOUT,
+        max_bytes: int = 1024 * 1024,
+    ) -> Dict[str, Any]:
+        """Follows redirects hop-by-hop without downloading large files; stops immediately on binary streams/CDNs."""
+        cur_url = url
+        req_headers = {**headers, "Range": f"bytes=0-{max_bytes - 1}"}
+
+        for _ in range(6):
+            r = await session.get(cur_url, headers=req_headers, allow_redirects=False, timeout=timeout)
+            status = r.status_code
+            hdrs = {str(k).lower(): str(v) for k, v in (r.headers or {}).items()}
+            location = hdrs.get("location")
+            if status in (301, 302, 303, 307, 308) and location:
+                nxt = urllib.parse.urljoin(cur_url, location)
+                if cls._is_homepage_or_nav_url(nxt):
+                    return {"status": status, "url": nxt, "direct_file_url": None, "text": "", "headers": hdrs}
+                if cls._is_direct_cdn_url(nxt):
+                    return {"status": status, "url": nxt, "direct_file_url": nxt, "text": "", "headers": hdrs}
+                cur_url = nxt
+                continue
+
+            ctype = (hdrs.get("content-type") or "").lower()
+            cdisp = (hdrs.get("content-disposition") or "").lower()
+            crange = hdrs.get("content-range") or ""
+            total_size = 0
+            if "/" in crange:
+                try:
+                    total_size = int(crange.rsplit("/", 1)[1].strip())
+                except (ValueError, TypeError):
+                    total_size = 0
+            if total_size == 0:
+                try:
+                    total_size = int(hdrs.get("content-length") or 0)
+                except (ValueError, TypeError):
+                    total_size = 0
+
+            is_binary_stream = (
+                "attachment" in cdisp
+                or total_size > 2 * max_bytes
+                or (ctype and not any(t in ctype for t in ["html", "json", "text/plain", "javascript", "xml", "xhtml"]))
+                or cls._is_direct_cdn_url(cur_url)
+            )
+            if status < 400 and is_binary_stream and not cls._is_homepage_or_nav_url(cur_url):
+                return {
+                    "status": status,
+                    "url": cur_url,
+                    "direct_file_url": cur_url,
+                    "text": "",
+                    "headers": hdrs,
+                }
+
+            return {
+                "status": status,
+                "url": cur_url,
+                "direct_file_url": None,
+                "text": r.text,
+                "headers": hdrs,
+            }
+
+        return {"status": 0, "url": cur_url, "direct_file_url": None, "text": "", "headers": {}}
+
+    @classmethod
     async def extract_final_download_links(
         cls,
         link_url: str,
@@ -1238,9 +1305,21 @@ class CloudflareScraper:
         if "hblinks." in url_lower:
             try:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                    hb_res = await session.get(target_url, headers={**headers, "Referer": norm_in}, timeout=DEFAULT_TIMEOUT)
-                    hb_soup = BeautifulSoup(hb_res.text, "html.parser")
-                    base_hb = str(hb_res.url or target_url)
+                    hb_fetch = await cls._safe_fetch_page_or_file(session, target_url, {**headers, "Referer": norm_in}, timeout=15)
+                    if hb_fetch.get("direct_file_url"):
+                        return {
+                            "source_url": target_url,
+                            "filename": "Direct Download File",
+                            "final_downloads": [{
+                                "server_name": "Download [Direct Fast CDN]",
+                                "server_type": "💾 Direct Fast CDN",
+                                "download_url": hb_fetch["direct_file_url"]
+                            }],
+                            "total_servers": 1,
+                            "is_streamable": True
+                        }
+                    hb_soup = BeautifulSoup(hb_fetch["text"], "html.parser")
+                    base_hb = hb_fetch["url"]
                     inner_links: List[str] = []
                     for a in hb_soup.find_all("a"):
                         raw_h = (a.get("href") or "").strip()
@@ -1285,9 +1364,21 @@ class CloudflareScraper:
 
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
                     mcl_headers = {**headers, "Referer": "https://hblinks.lol/"}
-                    res = await session.get(target_url, headers=mcl_headers, timeout=DEFAULT_TIMEOUT)
-                    soup = BeautifulSoup(res.text, "html.parser")
-                    base_mcl = str(res.url or target_url)
+                    mcl_fetch = await cls._safe_fetch_page_or_file(session, target_url, mcl_headers, timeout=15)
+                    if mcl_fetch.get("direct_file_url"):
+                        return {
+                            "source_url": target_url,
+                            "filename": "Direct Download File",
+                            "final_downloads": [{
+                                "server_name": "Download [Direct Fast CDN]",
+                                "server_type": "💾 Direct Fast CDN",
+                                "download_url": mcl_fetch["direct_file_url"]
+                            }],
+                            "total_servers": 1,
+                            "is_streamable": True
+                        }
+                    soup = BeautifulSoup(mcl_fetch["text"], "html.parser")
+                    base_mcl = mcl_fetch["url"]
                     filename = soup.title.string.replace("Download Links - ", "").replace("MultiCloud", "").strip() if soup.title else ""
                     raw_links: List[Dict[str, Any]] = []
                     sub_gateways: List[str] = []
@@ -1349,9 +1440,21 @@ class CloudflareScraper:
         if "nexdrive." in url_lower:
             try:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                    res = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
-                    soup = BeautifulSoup(res.text, "html.parser")
-                    base_nex = str(res.url or target_url)
+                    nex_fetch = await cls._safe_fetch_page_or_file(session, target_url, headers, timeout=15)
+                    if nex_fetch.get("direct_file_url"):
+                        return {
+                            "source_url": target_url,
+                            "filename": "Direct Download File",
+                            "final_downloads": [{
+                                "server_name": "Download [Direct Fast CDN]",
+                                "server_type": "💾 Direct Fast CDN",
+                                "download_url": nex_fetch["direct_file_url"]
+                            }],
+                            "total_servers": 1,
+                            "is_streamable": True
+                        }
+                    soup = BeautifulSoup(nex_fetch["text"], "html.parser")
+                    base_nex = nex_fetch["url"]
                     filename = soup.title.string.strip() if soup.title else ""
                     raw_links: List[Dict[str, Any]] = []
                     sub_gateways: List[str] = []
@@ -1391,16 +1494,29 @@ class CloudflareScraper:
         if any(k in url_lower for k in ["hubdrive.", "hubcdn.", "hdstream4u."]):
             try:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                    res = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
-                    soup = BeautifulSoup(res.text, "html.parser")
-                    base_hub = str(res.url or target_url)
+                    hub_fetch = await cls._safe_fetch_page_or_file(session, target_url, headers, timeout=15)
+                    if hub_fetch.get("direct_file_url"):
+                        return {
+                            "source_url": target_url,
+                            "filename": "Direct Download File",
+                            "final_downloads": [{
+                                "server_name": "Download [Direct Fast CDN]",
+                                "server_type": "💾 Direct Fast CDN",
+                                "download_url": hub_fetch["direct_file_url"]
+                            }],
+                            "total_servers": 1,
+                            "is_streamable": True
+                        }
+                    res_text = hub_fetch["text"]
+                    soup = BeautifulSoup(res_text, "html.parser")
+                    base_hub = hub_fetch["url"]
                     filename = soup.title.string.replace("HubDrive | ", "").replace("HubCDN | ", "").strip() if soup.title else ""
 
                     raw_links: List[Dict[str, Any]] = []
                     sub_gateways: List[str] = []
 
                     # 1. Check for hubcdn script redirect (e.g. reurl with ?r= base64 payload containing ?link=)
-                    for m_reurl in re.finditer(r'reurl\s*=\s*["\']([^"\']+)["\']', res.text):
+                    for m_reurl in re.finditer(r'reurl\s*=\s*["\']([^"\']+)["\']', res_text):
                         re_val = m_reurl.group(1)
                         m_r = re.search(r'[?&]r=([A-Za-z0-9+/=_-]+)', re_val)
                         if m_r:
@@ -1427,7 +1543,7 @@ class CloudflareScraper:
 
                     # 2. Check for HDStream4u / morencius download URLs
                     if "hdstream4u." in url_lower:
-                        for m_dl in re.finditer(r'(https?://[^\s"\'<>]*(?:morencius\.com|hdstream4u\.com)/download/[^\s"\'<>]+)', res.text):
+                        for m_dl in re.finditer(r'(https?://[^\s"\'<>]*(?:morencius\.com|hdstream4u\.com)/download/[^\s"\'<>]+)', res_text):
                             raw_links.append({
                                 "server_name": "Download [HDStream4u Server]",
                                 "server_type": "⚡ Fast Streaming Server",
@@ -1526,10 +1642,24 @@ class CloudflareScraper:
 
         try:
             async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                res1 = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
-                final_r1_url = str(res1.url or target_url)
+                res1_fetch = await cls._safe_fetch_page_or_file(session, target_url, headers, timeout=15)
+                if res1_fetch.get("direct_file_url"):
+                    return {
+                        "source_url": target_url,
+                        "filename": "Direct Download File",
+                        "final_downloads": [{
+                            "server_name": "Download [Direct Fast CDN]",
+                            "server_type": "💾 Direct Fast CDN",
+                            "download_url": res1_fetch["direct_file_url"]
+                        }],
+                        "total_servers": 1,
+                        "is_streamable": True
+                    }
+
+                final_r1_url = res1_fetch["url"]
+                r1_text = res1_fetch["text"]
                 if "search-recover.php" in final_r1_url.lower() and (
-                    "invalid from_ac token" in res1.text.lower() or "search is disabled" in res1.text.lower()
+                    "invalid from_ac token" in r1_text.lower() or "search is disabled" in r1_text.lower()
                 ):
                     print(f"[SCRAPER] HubCloud link removed / search-recover disabled: {final_r1_url}")
                     return {
@@ -1539,7 +1669,7 @@ class CloudflareScraper:
                         "total_servers": 0
                     }
 
-                soup1 = BeautifulSoup(res1.text, "html.parser")
+                soup1 = BeautifulSoup(r1_text, "html.parser")
                 filename = soup1.title.string.strip() if soup1.title else "Movie Download File"
 
                 gen_links: List[str] = []
@@ -1610,17 +1740,22 @@ class CloudflareScraper:
                             pending_probing.append(("catchall", href, text))
 
                     async def _probe_anchor(kind: str, probe_href: str, probe_text: str):
-                        if kind == "pixel":
-                            try:
-                                r_pixel = await session.get(probe_href, headers={**headers, "Referer": page_url}, timeout=6)
-                                p_url = str(r_pixel.url)
+                        try:
+                            probe_res = await cls._safe_fetch_page_or_file(session, probe_href, {**headers, "Referer": page_url}, timeout=6)
+                            if probe_res.get("direct_file_url"):
+                                raw_downloads.append({
+                                    "server_name": probe_text or ("Download [Server : 10Gbps High Speed]" if kind == "pixel" else "Download [Direct Mirror]"),
+                                    "server_type": "⚡ Server : 10Gbps High Speed (Google CDN)" if kind == "pixel" else "💾 Direct Fast CDN",
+                                    "download_url": probe_res["direct_file_url"]
+                                })
+                                return
+                            if kind == "pixel":
+                                p_url = probe_res["url"]
                                 g_link = None
                                 if "link=" in p_url:
                                     g_link = urllib.parse.unquote(p_url.split("link=", 1)[1].split("&", 1)[0])
-                                elif cls._is_direct_cdn_url(p_url):
-                                    g_link = p_url
                                 else:
-                                    m_g = re.search(r'(https://video-downloads\.googleusercontent\.com/[^\s"\'<>]+|https://[^\s"\'<>]+(?:\.workers\.dev|\.r2\.cloudflarestorage\.com|\.r2\.dev)/[^\s"\'<>]+)', r_pixel.text)
+                                    m_g = re.search(r'(https://video-downloads\.googleusercontent\.com/[^\s"\'<>]+|https://[^\s"\'<>]+(?:\.workers\.dev|\.r2\.cloudflarestorage\.com|\.r2\.dev)/[^\s"\'<>]+)', probe_res["text"])
                                     if m_g:
                                         g_link = m_g.group(1)
                                 if g_link and g_link.startswith("http") and not cls._is_homepage_or_nav_url(g_link):
@@ -1629,33 +1764,9 @@ class CloudflareScraper:
                                         "server_type": "⚡ Server : 10Gbps High Speed (Google CDN)",
                                         "download_url": g_link
                                     })
-                            except Exception as pe:
+                        except Exception as pe:
+                            if kind == "pixel":
                                 print(f"[PIXEL RESOLVE ERROR]: {pe}")
-                            return
-
-                        try:
-                            r_chk = await session.get(probe_href, headers={**headers, "Referer": page_url}, allow_redirects=True, stream=True, timeout=6)
-                            try:
-                                resolved_u = str(r_chk.url or probe_href)
-                                ctype = (r_chk.headers.get("content-type") or "").lower()
-                                cdisp = (r_chk.headers.get("content-disposition") or "").lower()
-                                if r_chk.status_code < 400 and not cls._is_homepage_or_nav_url(resolved_u) and (
-                                    cls._is_direct_cdn_url(resolved_u)
-                                    or "attachment" in cdisp
-                                    or ("text/html" not in ctype and ctype != "")
-                                ):
-                                    raw_downloads.append({
-                                        "server_name": probe_text or "Download [Direct Mirror]",
-                                        "server_type": "💾 Direct Fast CDN",
-                                        "download_url": resolved_u
-                                    })
-                            finally:
-                                if hasattr(r_chk, "aclose"):
-                                    await r_chk.aclose()
-                                elif hasattr(r_chk, "close"):
-                                    r_chk.close()
-                        except Exception:
-                            pass
 
                     if pending_probing:
                         await asyncio.gather(*[_probe_anchor(k, h, t) for k, h, t in pending_probing[:8]], return_exceptions=True)
@@ -1663,27 +1774,34 @@ class CloudflareScraper:
                 # Always inspect soup1 itself first
                 await _scan_page_anchors(soup1, final_r1_url)
 
-                # Also fetch & scan ALL generated download link pages concurrently
+                # Also fetch & scan ALL generated download link pages concurrently (never block on a binary redirect)
                 if gen_links:
                     gen_headers = {**headers, "Referer": target_url}
                     gen_responses = await asyncio.gather(
-                        *[session.get(gl, headers=gen_headers, timeout=DEFAULT_TIMEOUT) for gl in gen_links[:5]],
+                        *[cls._safe_fetch_page_or_file(session, gl, gen_headers, timeout=15) for gl in gen_links[:5]],
                         return_exceptions=True
                     )
                     for r2 in gen_responses:
-                        if isinstance(r2, Exception):
+                        if isinstance(r2, Exception) or not isinstance(r2, dict):
                             continue
-                        s2 = BeautifulSoup(r2.text, "html.parser")
-                        await _scan_page_anchors(s2, str(r2.url or target_url))
+                        if r2.get("direct_file_url"):
+                            raw_downloads.append({
+                                "server_name": "Download [Direct Fast CDN]",
+                                "server_type": "💾 Direct Fast CDN",
+                                "download_url": r2["direct_file_url"]
+                            })
+                            continue
+                        s2 = BeautifulSoup(r2["text"], "html.parser")
+                        await _scan_page_anchors(s2, r2["url"])
 
-                # Filter out broken/expired/404 upstream streams (e.g. deleted Pixeldrain files)
+                # Filter out broken/expired/404 upstream streams without downloading file payloads
                 async def _check_dl(dl: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     dl_url = dl.get("download_url", "")
                     if not dl_url or cls._is_homepage_or_nav_url(dl_url):
                         return None
                     if "pixeldrain.com" in dl_url.lower():
                         try:
-                            chk = await session.get(dl_url, timeout=3.5)
+                            chk = await session.get(dl_url, headers={"Range": "bytes=0-0"}, allow_redirects=True, timeout=4)
                             if chk.status_code in (404, 410):
                                 print(f"[SCRAPER] Upstream Pixeldrain file is dead ({chk.status_code}): {dl_url}")
                                 return None

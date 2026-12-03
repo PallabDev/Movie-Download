@@ -309,7 +309,7 @@ async function resolveCandidateUrlToAliveServers(
     try {
         const res = await fetch(resolveUrl, {
             headers: { "Accept": "application/json" },
-            signal: AbortSignal.timeout(20000)
+            signal: AbortSignal.timeout(30000)
         });
         if (!res.ok) return { name: fallbackName, servers: [], fileSize: "" };
 
