@@ -2545,7 +2545,7 @@ app.get("/api/jellyfin/image/:id", async (req, res) => {
         }
         const imgUrl = `${jellyfinUrl}/Items/${id}/Images/Primary?maxWidth=400&quality=85`;
         const response = await fetch(imgUrl, {
-            headers: { "X-Emby-Token": jellyfinToken }
+            headers: { Authorization: `MediaBrowser Token="${jellyfinToken}"` }
         });
         if (!response.ok) {
             return res.status(response.status).send("Image not found");

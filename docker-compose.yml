@@ -95,7 +95,7 @@ services:
       - DEST_MOVIES_DIR=/media/library/Movies
       - DEST_SHOWS_DIR=/media/library/Shows
       - JELLYFIN_URL=https://movie.pallabdev.in
-      - JELLYFIN_TOKEN=ec6627aa89a4485fa41f7235ca3b1656
+      - JELLYFIN_TOKEN=189f5fd29ce94983865e003694a1ac1a
     volumes:
       - ./download:/media/download
       - type: bind

@@ -1,5 +1,5 @@
 const JELLYFIN_URL = "https://movie.pallabdev.in";
-const TOKEN = "ec6627aa89a4485fa41f7235ca3b1656";
+const TOKEN = "189f5fd29ce94983865e003694a1ac1a";
 
 const url = new URL(`${JELLYFIN_URL}/Items`);
 
@@ -9,7 +9,7 @@ url.searchParams.set("Limit", "10000");
 
 const response = await fetch(url, {
     headers: {
-        "X-Emby-Token": TOKEN,
+        Authorization: `MediaBrowser Token="${TOKEN}"`,
     },
 });
 

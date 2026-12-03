@@ -46,14 +46,14 @@ VIDEO_EXTS = {".mkv", ".mp4", ".avi", ".webm", ".mov", ".m4v"}
 ARCHIVE_EXTS = {".zip", ".rar", ".tar", ".gz"}
 
 JELLYFIN_URL = os.environ.get("JELLYFIN_URL", "https://movie.pallabdev.in")
-JELLYFIN_TOKEN = os.environ.get("JELLYFIN_TOKEN", "ec6627aa89a4485fa41f7235ca3b1656")
+JELLYFIN_TOKEN = os.environ.get("JELLYFIN_TOKEN", "189f5fd29ce94983865e003694a1ac1a")
 
 def trigger_jellyfin_refresh():
     if not JELLYFIN_URL or not JELLYFIN_TOKEN:
         return
     try:
         import urllib.request
-        req = urllib.request.Request(f"{JELLYFIN_URL}/Library/Refresh", headers={"X-Emby-Token": JELLYFIN_TOKEN}, method="POST")
+        req = urllib.request.Request(f"{JELLYFIN_URL}/Library/Refresh", headers={"Authorization": f'MediaBrowser Token="{JELLYFIN_TOKEN}"'}, method="POST")
         with urllib.request.urlopen(req, timeout=10) as resp:
             print(f"[JELLYFIN] Triggered media scan refresh: status {resp.status}")
     except Exception as e:

@@ -44,7 +44,7 @@ async function jellyfinFetch(path: string, params?: Record<string, string>): Pro
 
     try {
         const res = await fetch(url.toString(), {
-            headers: { "X-Emby-Token": JELLYFIN_TOKEN },
+            headers: { Authorization: `MediaBrowser Token="${JELLYFIN_TOKEN}"` },
         });
 
         if (!res.ok) {
@@ -330,7 +330,7 @@ export async function refreshJellyfinLibrary(): Promise<boolean> {
     try {
         const res = await fetch(`${JELLYFIN_URL}/Library/Refresh`, {
             method: "POST",
-            headers: { "X-Emby-Token": JELLYFIN_TOKEN },
+            headers: { Authorization: `MediaBrowser Token="${JELLYFIN_TOKEN}"` },
         });
         console.log(`[JELLYFIN] Library refresh requested: status ${res.status}`);
         return res.ok;
