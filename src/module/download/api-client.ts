@@ -235,91 +235,39 @@ export async function getDownloadLinks(targetUrl: string, bypassCache = false, m
     throw lastError || new Error(`Download link resolution failed for "${targetUrl}"`);
 }
 
-/**
- * Resolves ONLY the specific format or video link selected by the user,
- * avoiding slow full-page scraping of 20+ other qualities/episodes.
- */
-export async function resolveSpecificFormatLink(
-    targetUrl: string,
-    qualityKey?: string,
-    linkUrl?: string
-): Promise<{ name: string; servers: DownloadServer[]; fileSize?: string }> {
-    if (!targetUrl && !linkUrl) {
-        throw new Error("Target URL or Link URL is required to resolve download links");
+const DIRECT_CDN_URL_REGEX = /video-downloads\.googleusercontent\.com|pixeldrain\.com\/api\/file|r2\.cloudflarestorage\.com|workers\.dev|r2\.dev|pub-|storage\.googleapis\.com/i;
+const INTERMEDIATE_GATEWAY_REGEX = /hubcloud|hubdrive|hubcdn|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hdstream4u|hblinks|multicloudlinks|multidownload|gamerxyt|gdflix|gdirect|filepress|nexdrive|drive|\/packs\/|\/file\//i;
+const MEDIATOR_ONLY_REGEX = /greenmotors|greenmount|unblockedgames/i;
+
+function isBareHomepageUrl(url: string): boolean {
+    if (!url) return true;
+    try {
+        const parsed = new URL(url.trim());
+        return (parsed.pathname === "" || parsed.pathname === "/") && !parsed.search;
+    } catch {
+        return true;
     }
+}
 
-    // 1. Instant Cache Check: If full movie details were recently resolved during search/chat, reuse them in 0ms
-    const cacheKey = targetUrl?.trim();
-    if (cacheKey) {
-        const cached = downloadLinksCache.get(cacheKey);
-        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS && cached.data?.downloads) {
-            let cachedServers: DownloadServer[] = [];
-            if (qualityKey && cached.data.downloads[qualityKey]?.length > 0) {
-                cachedServers = cached.data.downloads[qualityKey];
-            } else if (linkUrl) {
-                for (const srvs of Object.values(cached.data.downloads)) {
-                    const match = srvs.find(s => s.download_url === linkUrl);
-                    if (match) { cachedServers = srvs; break; }
-                }
-            }
+function isIntermediateGatewayUrl(url: string): boolean {
+    return Boolean(url && INTERMEDIATE_GATEWAY_REGEX.test(url) && !DIRECT_CDN_URL_REGEX.test(url));
+}
 
-            if (cachedServers.length > 0) {
-                const isIntermediate = cachedServers.some(s =>
-                    /hubcloud|hubdrive|hubcdn|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hdstream4u|hblinks|multicloudlinks|multidownload|drive/i.test(s.download_url) &&
-                    !/r2\.cloudflarestorage|r2\.dev|pixeldrain\.com|storage\.googleapis|video-downloads\.googleusercontent/i.test(s.download_url)
-                );
-
-                if (!isIntermediate) {
-                    console.log(`[DL-API] Instantly returning cached format servers for: ${cacheKey}`);
-                    let sSize = "";
-                    for (const s of cachedServers) {
-                        const sz = cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "");
-                        if (sz) { sSize = sz; break; }
-                    }
-                    return {
-                        name: cached.data.name || "Media File",
-                        servers: sortServersByPriority(cachedServers),
-                        fileSize: sSize || cachedServers[0]?.file_size || ""
-                    };
-                } else {
-                    console.log(`[DL-API] Cached servers contain intermediate landing URL; resolving to direct CDN streams...`);
-                    const intermediateUrl = cachedServers[0]?.download_url || linkUrl;
-                    if (intermediateUrl) {
-                        try {
-                            const resolveUrl = `${DL_API_BASE_URL}/api/resolve?url=${encodeURIComponent(intermediateUrl)}`;
-                            const res = await fetch(resolveUrl, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(15000) });
-                            if (res.ok) {
-                                const data: any = await res.json();
-                                const rawServers: DownloadServer[] = data.final_downloads || [];
-                                const resolvedServers = sortServersByPriority(rawServers);
-                                if (resolvedServers.length > 0) {
-                                    return {
-                                        name: data.filename || cached.data.name || "Direct Download File",
-                                        servers: resolvedServers,
-                                        fileSize: data.file_size || cachedServers[0]?.file_size || ""
-                                    };
-                                }
-                            }
-                        } catch (resErr: any) {
-                            console.warn(`[DL-API] Cached server resolution warning: ${resErr?.message}`);
-                        }
-                    }
-                }
-            }
-        }
-    }
+function isDirectCdnStreamUrl(url: string): boolean {
+    return Boolean(url && DIRECT_CDN_URL_REGEX.test(url));
+}
 
 async function verifyServersAlive(servers: DownloadServer[]): Promise<DownloadServer[]> {
     const aliveServers: DownloadServer[] = [];
     await Promise.all(servers.map(async s => {
-        if (!s.download_url) return;
+        if (!s.download_url || isBareHomepageUrl(s.download_url) || MEDIATOR_ONLY_REGEX.test(s.download_url)) return;
         try {
             const headRes = await fetch(s.download_url, {
                 method: "HEAD",
                 headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
                 signal: AbortSignal.timeout(3500)
             });
-            if (headRes.status === 404 || headRes.status === 410) {
+            if (headRes.status === 404 || headRes.status === 410 || headRes.status >= 500) {
                 console.warn(`[DL-API] Upstream server file is deleted/dead (${headRes.status}): ${s.download_url}`);
             } else {
                 aliveServers.push(s);
@@ -336,155 +284,276 @@ async function verifyServersAlive(servers: DownloadServer[]): Promise<DownloadSe
     return aliveServers;
 }
 
-    // 2. Direct CDN Link Check: If linkUrl is already a final direct download CDN stream (0ms)
-    if (linkUrl && /video-downloads\.googleusercontent\.com|pixeldrain\.com|r2\.cloudflarestorage\.com|workers\.dev|r2\.dev|pub-/i.test(linkUrl)) {
-        console.log(`[DL-API] Link URL is already a direct CDN download stream: ${linkUrl}`);
+async function resolveCandidateUrlToAliveServers(
+    candidateUrl: string,
+    fallbackName = "Direct Download File"
+): Promise<{ name: string; servers: DownloadServer[]; fileSize: string }> {
+    const url = (candidateUrl || "").trim();
+    if (!url || isBareHomepageUrl(url)) {
+        return { name: fallbackName, servers: [], fileSize: "" };
+    }
+
+    if (isDirectCdnStreamUrl(url)) {
         const singleServer: DownloadServer = {
             server_name: "Download [Server : 10Gbps]",
             server_type: "⚡ Server : 10Gbps High Speed (Google CDN)",
-            download_url: linkUrl,
+            download_url: url,
             file_size: ""
         };
         const alive = await verifyServersAlive([singleServer]);
-        if (alive.length === 0) {
-            throw new Error("This download link is currently unavailable or has expired on the upstream server. Please try selecting another quality or release.");
+        return { name: fallbackName, servers: sortServersByPriority(alive), fileSize: "" };
+    }
+
+    const resolveUrl = `${DL_API_BASE_URL}/api/resolve?url=${encodeURIComponent(url)}`;
+    console.log(`[DL-API] Resolving candidate link: ${resolveUrl}`);
+    try {
+        const res = await fetch(resolveUrl, {
+            headers: { "Accept": "application/json" },
+            signal: AbortSignal.timeout(20000)
+        });
+        if (!res.ok) return { name: fallbackName, servers: [], fileSize: "" };
+
+        const data: any = await res.json();
+        const rawServers: DownloadServer[] = data.final_downloads || [];
+        const usableServers = rawServers.filter(s =>
+            s.download_url && !isBareHomepageUrl(s.download_url) && !MEDIATOR_ONLY_REGEX.test(s.download_url)
+        );
+        const directOnly = usableServers.filter(s => !isIntermediateGatewayUrl(s.download_url));
+        const toVerify = directOnly.length > 0 ? directOnly : usableServers;
+        const alive = await verifyServersAlive(toVerify);
+        const sorted = sortServersByPriority(alive);
+        let detectedSize = "";
+        for (const s of sorted) {
+            const sz = cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "");
+            if (sz) { detectedSize = sz; break; }
         }
         return {
-            name: "Direct Download File",
-            servers: alive
+            name: data.filename || fallbackName,
+            servers: sorted,
+            fileSize: detectedSize || data.file_size || ""
         };
+    } catch (err: any) {
+        console.warn(`[DL-API] Candidate resolution failed (${url}): ${err?.message}`);
+        return { name: fallbackName, servers: [], fileSize: "" };
+    }
+}
+
+function collectFormatMirrorsFromParsed(
+    parsed: ParsedMediaDetails | null | undefined,
+    qualityKey?: string,
+    linkUrl?: string
+): string[] {
+    if (!parsed) return [];
+    const urls: string[] = [];
+    const pushAll = (item: { qualityKey?: string; linkUrl?: string; mirrorUrls?: string[] }) => {
+        if (item.linkUrl) urls.push(item.linkUrl);
+        if (item.mirrorUrls) urls.push(...item.mirrorUrls);
+    };
+
+    const normKey = (qualityKey || "").toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+    const items: Array<{ qualityKey?: string; linkUrl?: string; mirrorUrls?: string[] }> = [
+        ...(parsed.movieFormats || []),
+        ...(parsed.seriesBatches || []),
+        ...((parsed.seriesEpisodes || []).flatMap(ep => ep.qualities || []))
+    ];
+
+    for (const item of items) {
+        const itemKeyNorm = (item.qualityKey || "").toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+        const matchesLink = Boolean(linkUrl && (item.linkUrl === linkUrl || item.mirrorUrls?.includes(linkUrl)));
+        const matchesKey = Boolean(normKey && itemKeyNorm && (itemKeyNorm === normKey || itemKeyNorm.startsWith(normKey + "_") || normKey.startsWith(itemKeyNorm + "_")));
+        if (matchesLink || matchesKey) {
+            pushAll(item);
+        }
+    }
+    return urls;
+}
+
+function findMatchingDownloadKeys(downloads: Record<string, DownloadServer[]>, qualityKey?: string, linkUrl?: string): string[] {
+    const keys = Object.keys(downloads || {});
+    if (keys.length === 0) return [];
+    const matched = new Set<string>();
+
+    if (qualityKey && downloads[qualityKey]?.length > 0) {
+        matched.add(qualityKey);
     }
 
-    // 3. If direct intermediate linkUrl is provided, resolve directly via /api/resolve (1.5s)
-    if (linkUrl && /hubcloud|hubdrive|hblinks|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hubcdn|multicloudlinks|multidownload|drive/i.test(linkUrl)) {
-        const resolveUrl = `${DL_API_BASE_URL}/api/resolve?url=${encodeURIComponent(linkUrl)}`;
-        console.log(`[DL-API] Fast single-link resolution: ${resolveUrl}`);
+    if (linkUrl) {
+        for (const k of keys) {
+            if (downloads[k]?.some(s => s.download_url === linkUrl)) {
+                matched.add(k);
+            }
+        }
+    }
+
+    if (qualityKey) {
+        const normTarget = qualityKey.toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+        const epMatch = normTarget.match(/^episode_(\d+)_([a-z0-9]+)/);
+        const resMatch = qualityKey.match(/\b(2160p|4k|1080p|720p|480p)\b/i);
+        const isBatch = qualityKey.toLowerCase().includes("batch");
+
+        for (const k of keys) {
+            const normK = k.toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+            if (normK === normTarget || normK.startsWith(normTarget) || normTarget.startsWith(normK)) {
+                matched.add(k);
+            } else if (epMatch) {
+                const kEpMatch = normK.match(/^episode_(\d+)_([a-z0-9]+)/);
+                if (kEpMatch && kEpMatch[1] === epMatch[1] && kEpMatch[2] === epMatch[2]) {
+                    matched.add(k);
+                }
+            } else if (isBatch && k.toLowerCase().includes("batch") && resMatch && k.toLowerCase().includes(resMatch[1].toLowerCase())) {
+                matched.add(k);
+            } else if (!isBatch && !normTarget.startsWith("episode_") && resMatch && k.toLowerCase().includes(resMatch[1].toLowerCase())) {
+                if (matched.size === 0) matched.add(k);
+            }
+        }
+    }
+
+    return Array.from(matched);
+}
+
+/**
+ * Resolves ONLY the specific format or video link selected by the user,
+ * trying all available mirror links before falling back to full page extraction.
+ */
+export async function resolveSpecificFormatLink(
+    targetUrl: string,
+    qualityKey?: string,
+    linkUrl?: string
+): Promise<{ name: string; servers: DownloadServer[]; fileSize?: string }> {
+    if (!targetUrl && !linkUrl) {
+        throw new Error("Target URL or Link URL is required to resolve download links");
+    }
+
+    const triedCandidateUrls = new Set<string>();
+    const allAliveServers: DownloadServer[] = [];
+    let resolvedName = "Direct Download File";
+    let resolvedSize = "";
+
+    const absorbResult = (res: { name: string; servers: DownloadServer[]; fileSize: string }) => {
+        if (res.name && res.name !== "Direct Download File" && res.name !== "Movie Download File" && resolvedName === "Direct Download File") {
+            resolvedName = res.name;
+        }
+        if (res.fileSize && !resolvedSize) resolvedSize = res.fileSize;
+        for (const s of res.servers) {
+            if (s.download_url && !allAliveServers.some(e => e.download_url === s.download_url)) {
+                allAliveServers.push(s);
+            }
+        }
+    };
+
+    const tryCandidateBatch = async (urls: string[]) => {
+        const toTry = Array.from(new Set(urls.map(u => (u || "").trim()).filter(Boolean)))
+            .filter(u => !triedCandidateUrls.has(u) && !isBareHomepageUrl(u));
+        if (toTry.length === 0) return;
+
+        toTry.forEach(u => triedCandidateUrls.add(u));
+        const results = await Promise.all(toTry.map(u => resolveCandidateUrlToAliveServers(u, resolvedName)));
+        results.forEach(absorbResult);
+    };
+
+    const cacheKey = targetUrl?.trim();
+
+    // 1. Instant Cache Check (downloadLinksCache + mediaDetailsFormatCache)
+    if (cacheKey) {
+        const cached = downloadLinksCache.get(cacheKey);
+        if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS && cached.data?.downloads) {
+            if (cached.data.name) resolvedName = cached.data.name;
+            const matchedKeys = findMatchingDownloadKeys(cached.data.downloads, qualityKey, linkUrl);
+            const cachedServers = matchedKeys.flatMap(k => cached.data.downloads[k] || []);
+
+            if (cachedServers.length > 0) {
+                const directCached = cachedServers.filter(s => s.download_url && isDirectCdnStreamUrl(s.download_url));
+                if (directCached.length > 0) {
+                    const aliveDirect = await verifyServersAlive(directCached);
+                    if (aliveDirect.length > 0) {
+                        const sorted = sortServersByPriority(aliveDirect);
+                        const sz = sorted.map(s => cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "")).find(Boolean) || sorted[0]?.file_size || "";
+                        return { name: cached.data.name || resolvedName, servers: sorted, fileSize: sz };
+                    }
+                }
+
+                // Resolve all intermediate cached mirror URLs concurrently (never just index 0)
+                await tryCandidateBatch(cachedServers.map(s => s.download_url));
+                if (allAliveServers.length > 0) {
+                    const sorted = sortServersByPriority(allAliveServers);
+                    return { name: resolvedName, servers: sorted, fileSize: resolvedSize || cachedServers[0]?.file_size || "" };
+                }
+            }
+        }
+
+        const cachedParsed = mediaDetailsFormatCache.get(cacheKey);
+        if (cachedParsed && Date.now() - cachedParsed.timestamp < CACHE_TTL_MS) {
+            if (cachedParsed.data.name) resolvedName = cachedParsed.data.name;
+            const parsedMirrors = collectFormatMirrorsFromParsed(cachedParsed.data, qualityKey, linkUrl);
+            if (parsedMirrors.length > 0) {
+                await tryCandidateBatch(parsedMirrors);
+                if (allAliveServers.length > 0) {
+                    return { name: resolvedName, servers: sortServersByPriority(allAliveServers), fileSize: resolvedSize };
+                }
+            }
+        }
+    }
+
+    // 2. Direct single-link fast resolution (if linkUrl provided and not already tried)
+    if (linkUrl && !triedCandidateUrls.has(linkUrl.trim())) {
+        await tryCandidateBatch([linkUrl]);
+        if (allAliveServers.length > 0) {
+            return { name: resolvedName, servers: sortServersByPriority(allAliveServers), fileSize: resolvedSize };
+        }
+    }
+
+    // 3. Full page fallback: query /download WITHOUT failed link_url so scraper returns ALL page options & mirrors
+    if (targetUrl) {
         try {
-            const res = await fetch(resolveUrl, {
-                headers: { "Accept": "application/json" },
-                signal: AbortSignal.timeout(15000)
-            });
-            if (res.ok) {
-                const data: any = await res.json();
-                const rawServers: DownloadServer[] = data.final_downloads || [];
-                const directServers = rawServers.filter(s =>
-                    s.download_url && !/greenmotors|greenmount|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|multicloudlinks/i.test(s.download_url)
-                );
-                const aliveServers = await verifyServersAlive(directServers.length > 0 ? directServers : rawServers);
-                const servers = sortServersByPriority(aliveServers);
-                if (servers.length > 0 && !servers.some(s => /greenmotors|greenmount|unblockedgames/i.test(s.download_url))) {
-                    let sSize = "";
-                    for (const s of servers) {
-                        const sz = cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "");
-                        if (sz) { sSize = sz; break; }
-                    }
-                    return {
-                        name: data.filename || "Direct Download File",
-                        servers,
-                        fileSize: sSize || data.file_size || ""
-                    };
-                } else if (rawServers.length > 0 && aliveServers.length === 0) {
-                    throw new Error("This download link is currently unavailable or has expired on the upstream server. Please try selecting another quality or release.");
+            const fullDetails = await getDownloadLinks(targetUrl, true, 1);
+            if (fullDetails?.name) resolvedName = fullDetails.name;
+
+            let candidateUrls: string[] = [];
+            if (fullDetails?.downloads && Object.keys(fullDetails.downloads).length > 0) {
+                const matchedKeys = findMatchingDownloadKeys(fullDetails.downloads, qualityKey, linkUrl);
+                const keysToInspect = matchedKeys.length > 0 ? matchedKeys : Object.keys(fullDetails.downloads);
+                const fallbackSrvs = keysToInspect.flatMap(k => fullDetails.downloads[k] || []);
+
+                const alreadyDirect = fallbackSrvs.filter(s => s.download_url && isDirectCdnStreamUrl(s.download_url) && !triedCandidateUrls.has(s.download_url));
+                if (alreadyDirect.length > 0) {
+                    const alive = await verifyServersAlive(alreadyDirect);
+                    alive.forEach(s => {
+                        if (!allAliveServers.some(e => e.download_url === s.download_url)) allAliveServers.push(s);
+                    });
                 }
+
+                candidateUrls = fallbackSrvs.map(s => s.download_url).filter(Boolean);
             }
-        } catch (e: any) {
-            console.warn(`[DL-API] Direct resolve fallback: ${e.message}`);
-            if (e.message && e.message.includes("unavailable or has expired")) {
-                throw e;
+
+            if (candidateUrls.length === 0 && (fullDetails as any)?.download_options) {
+                const parsed = parseRawScrapedDetails(fullDetails, targetUrl);
+                candidateUrls = collectFormatMirrorsFromParsed(parsed, qualityKey, linkUrl);
             }
+
+            if (allAliveServers.length === 0 && candidateUrls.length > 0) {
+                await tryCandidateBatch(candidateUrls);
+            }
+        } catch (err: any) {
+            console.warn(`[DL-API] Full page fallback error for ${targetUrl}: ${err?.message}`);
         }
     }
 
-    // 4. Targeted query via /download?param=...&quality_key=... (3s)
-    const params = new URLSearchParams();
-    if (targetUrl) params.set("param", targetUrl);
-    if (qualityKey) params.set("quality_key", qualityKey);
-    // Only pass link_url if it's an intermediate redirect URL, avoid confusing scraper with final URLs
-    if (linkUrl && /hubcloud|hubdrive|hblinks|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hubcdn|multicloudlinks|multidownload|drive/i.test(linkUrl)) {
-        params.set("link_url", linkUrl);
-    }
-
-    const targetEndpoint = `${DL_API_BASE_URL}/download?${params.toString()}`;
-    console.log(`[DL-API] Targeted format resolution: ${targetEndpoint}`);
-
-    const res = await fetch(targetEndpoint, {
-        headers: {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-            "Accept": "application/json"
-        },
-        signal: AbortSignal.timeout(25000)
-    });
-
-    if (!res.ok) {
-        throw new Error(`Download API returned status ${res.status}: ${res.statusText}`);
-    }
-
-    const data: any = await res.json();
-    let servers: DownloadServer[] = [];
-    let detectedSize = "";
-
-    if (data.downloads) {
-        if (qualityKey && data.downloads[qualityKey]) {
-            servers = data.downloads[qualityKey];
-        } else {
-            // Find in any returned key
-            const keys = Object.keys(data.downloads);
-            if (keys.length > 0) {
-                servers = data.downloads[keys[0]];
-            }
-        }
-    } else if (data.final_downloads) {
-        servers = data.final_downloads;
-    }
-
-    // Ensure intermediate URLs are resolved or discarded rather than returned as final video streams
-    const verifiedServers: DownloadServer[] = [];
-    for (const s of servers) {
-        if (!s.download_url) continue;
-        const isInter = /hubcloud|hubdrive|hubcdn|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hdstream4u|hblinks|multicloudlinks|multidownload/i.test(s.download_url) &&
-            !/r2\.cloudflarestorage|r2\.dev|pixeldrain\.com|storage\.googleapis|video-downloads\.googleusercontent/i.test(s.download_url);
-        
-        if (isInter) {
-            try {
-                const rUrl = `${DL_API_BASE_URL}/api/resolve?url=${encodeURIComponent(s.download_url)}`;
-                const rRes = await fetch(rUrl, { headers: { "Accept": "application/json" }, signal: AbortSignal.timeout(12000) });
-                if (rRes.ok) {
-                    const rData: any = await rRes.json();
-                    if (rData.final_downloads && rData.final_downloads.length > 0) {
-                        for (const fs of rData.final_downloads) {
-                            if (fs.download_url && !/greenmotors|greenmount|unblockedgames/i.test(fs.download_url)) {
-                                verifiedServers.push(fs);
-                            }
-                        }
-                    }
-                }
-            } catch (err: any) {
-                console.warn(`[DL-API] Server resolution error for ${s.download_url}: ${err.message}`);
-            }
-        } else {
-            verifiedServers.push(s);
-        }
-    }
-
-    // Verify servers are reachable and not deleted/404 on the upstream host (e.g. deleted Pixeldrain / expired CDN links)
-    const aliveServers = await verifyServersAlive(verifiedServers);
-    const sortedServers = sortServersByPriority(aliveServers);
+    const sortedServers = sortServersByPriority(allAliveServers);
     if (sortedServers.length === 0) {
         throw new Error("This download link is currently unavailable or has expired on the upstream server. Please try selecting another quality or release.");
     }
 
-    for (const s of sortedServers) {
-        const sSize = cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "");
-        if (sSize) {
-            detectedSize = sSize;
-            break;
+    if (!resolvedSize) {
+        for (const s of sortedServers) {
+            const sSize = cleanFileSize(s.file_size || "") || cleanFileSize(s.server_name || "");
+            if (sSize) { resolvedSize = sSize; break; }
         }
     }
 
     return {
-        name: data.name || data.filename || "Download",
+        name: resolvedName,
         servers: sortedServers,
-        fileSize: detectedSize || data.file_size || ""
+        fileSize: resolvedSize
     };
 }
 
@@ -720,6 +789,7 @@ export interface ParsedMovieFormat {
     isRecommended: boolean;
     serverCount: number;
     linkUrl?: string;
+    mirrorUrls?: string[];
 }
 
 export interface ParsedSeriesBatch {
@@ -730,6 +800,7 @@ export interface ParsedSeriesBatch {
     isRecommended: boolean;
     serverCount: number;
     linkUrl?: string;
+    mirrorUrls?: string[];
 }
 
 export interface ParsedSeriesEpisodeQuality {
@@ -739,6 +810,7 @@ export interface ParsedSeriesEpisodeQuality {
     fileSize: string;
     serverCount: number;
     linkUrl?: string;
+    mirrorUrls?: string[];
 }
 
 export interface ParsedSeriesEpisode {
@@ -828,7 +900,8 @@ export function parseAvailableMediaFormats(details: DownloadDetails): ParsedMedi
                 fileSize,
                 isRecommended: k.includes("720p_hevc") || (k.includes("720p") && !batchKeys.some(b => b.includes("720p_hevc"))),
                 serverCount: srvs.length,
-                linkUrl: srvs[0]?.download_url || (srvs[0] as any)?.link_url || ""
+                linkUrl: srvs[0]?.download_url || (srvs[0] as any)?.link_url || "",
+                mirrorUrls: srvs.map(s => s.download_url || (s as any)?.link_url || "").filter(Boolean)
             };
         });
 
@@ -876,15 +949,22 @@ export function parseAvailableMediaFormats(details: DownloadDetails): ParsedMedi
                 epMap.set(epNum, []);
             }
             const existing = epMap.get(epNum)!;
-            if (!existing.some(q => q.label === label)) {
+            const qualMatch = existing.find(q => q.label === label);
+            const srvUrls = srvs.map(s => s.download_url || (s as any)?.link_url || "").filter(Boolean);
+            if (!qualMatch) {
                 existing.push({
                     qualityKey: k,
                     label,
                     resolution,
                     fileSize,
                     serverCount: srvs.length,
-                    linkUrl: srvs[0]?.download_url || (srvs[0] as any)?.link_url || ""
+                    linkUrl: srvUrls[0] || "",
+                    mirrorUrls: srvUrls
                 });
+            } else {
+                const merged = new Set([...(qualMatch.mirrorUrls || []), ...srvUrls]);
+                qualMatch.mirrorUrls = Array.from(merged);
+                qualMatch.serverCount = qualMatch.mirrorUrls.length;
             }
         }
 
@@ -1004,7 +1084,8 @@ export function parseAvailableMediaFormats(details: DownloadDetails): ParsedMedi
                 fileSize,
                 isRecommended: isRec,
                 serverCount: group.servers.length,
-                linkUrl: group.servers[0]?.download_url || (group.servers[0] as any)?.link_url || ""
+                linkUrl: group.servers[0]?.download_url || (group.servers[0] as any)?.link_url || "",
+                mirrorUrls: group.servers.map(s => s.download_url || (s as any)?.link_url || "").filter(Boolean)
             };
         });
 
@@ -1038,8 +1119,19 @@ export function parseRawScrapedDetails(raw: any, targetUrl: string): ParsedMedia
 
     if (isSeries) {
         // 1. Batches (Deduplicate and sort 4K -> 1080p -> 720p -> 480p)
+        const collectOptMirrors = (o: any): string[] => {
+            const list: string[] = [];
+            if (o.link_url) list.push(o.link_url);
+            if (Array.isArray(o.mirror_urls)) {
+                for (const m of o.mirror_urls) {
+                    if (m && !list.includes(m)) list.push(m);
+                }
+            }
+            return list;
+        };
+
         const batchOpts = options.filter(o => o.is_batch || o.category_type === 'batch_pack' || /batch|pack|zip/i.test(o.label || ''));
-        const seenBatches = new Set<string>();
+        const batchMap = new Map<string, ParsedSeriesBatch>();
         const seriesBatches: ParsedSeriesBatch[] = [];
 
         for (const b of batchOpts) {
@@ -1051,36 +1143,46 @@ export function parseRawScrapedDetails(raw: any, targetUrl: string): ParsedMedia
 
             const sz = b.size || cleanFileSize(b.label);
             const bKey = `${res}_${sz}_${b.label}`.toLowerCase();
-            if (seenBatches.has(bKey)) continue;
-            seenBatches.add(bKey);
+            const optMirrors = collectOptMirrors(b);
+            const existingBatch = batchMap.get(bKey);
+            if (existingBatch) {
+                const merged = new Set([...(existingBatch.mirrorUrls || []), ...optMirrors]);
+                existingBatch.mirrorUrls = Array.from(merged);
+                existingBatch.serverCount = existingBatch.mirrorUrls.length;
+                continue;
+            }
 
             const qKey = "batch_" + (b.label || "pack").toLowerCase().replace(/[^a-z0-9]/g, "_");
             const isRec = /720p.*hevc|hevc.*720p/i.test(b.label) || (!batchOpts.some(x => /hevc/i.test(x.label)) && /720p/i.test(b.label));
 
-            seriesBatches.push({
+            const batchObj: ParsedSeriesBatch = {
                 qualityKey: qKey,
                 label: b.label,
                 resolution: res,
                 fileSize: sz,
                 isRecommended: isRec,
-                serverCount: 1,
-                linkUrl: b.link_url || ""
-            });
+                serverCount: Math.max(1, optMirrors.length),
+                linkUrl: optMirrors[0] || "",
+                mirrorUrls: optMirrors
+            };
+            batchMap.set(bKey, batchObj);
+            seriesBatches.push(batchObj);
         }
 
         seriesBatches.sort((a, b) => (qualOrder[b.resolution] || 0) - (qualOrder[a.resolution] || 0));
 
-        // 2. Episodes (Deduplicate per episode and sort qualities 4K -> 1080p -> 720p -> 480p)
+        // 2. Episodes (Preserve all mirror URLs per episode/quality and sort 4K -> 1080p -> 720p -> 480p)
         const epOpts = options.filter(o => o.category_type === 'episode' || /episode\s*\d+/i.test(o.label || ''));
         const epMap = new Map<number, ParsedSeriesEpisode>();
 
         for (const ep of epOpts) {
             const m = (ep.label || "").match(/episode\s*(\d+)/i) || (ep.episode_num ? [null, String(ep.episode_num)] : null);
             const epNum = m ? parseInt(m[1], 10) : (ep.episode_num || 1);
+            const epStr = epNum < 10 ? "0" + epNum : String(epNum);
             if (!epMap.has(epNum)) {
                 epMap.set(epNum, {
                     episodeNum: epNum,
-                    title: `Episode ${epNum < 10 ? '0' + epNum : epNum}`,
+                    title: `Episode ${epStr}`,
                     qualities: []
                 });
             }
@@ -1091,18 +1193,24 @@ export function parseRawScrapedDetails(raw: any, targetUrl: string): ParsedMedia
             else if (/720p/i.test(ep.label || "")) res = "720p";
             else if (/480p/i.test(ep.label || "")) res = "480p";
 
+            const epMirrors = collectOptMirrors(ep);
             const existingQuals = epMap.get(epNum)!.qualities;
-            // Only add if this resolution is not already present or if this one is a better server
-            if (!existingQuals.some(q => q.resolution === res)) {
-                const qKey = `episode_${epNum}_` + res.toLowerCase().replace(/[^a-z0-9]/g, "_");
+            const existingQual = existingQuals.find(q => q.resolution === res);
+            if (!existingQual) {
+                const qKey = `episode_${epStr}_` + res.toLowerCase().replace(/[^a-z0-9]/g, "_");
                 existingQuals.push({
                     qualityKey: qKey,
                     label: res,
                     resolution: res,
                     fileSize: ep.size || cleanFileSize(ep.label),
-                    serverCount: 1,
-                    linkUrl: ep.link_url || ""
+                    serverCount: Math.max(1, epMirrors.length),
+                    linkUrl: epMirrors[0] || "",
+                    mirrorUrls: epMirrors
                 });
+            } else {
+                const merged = new Set([...(existingQual.mirrorUrls || []), ...epMirrors]);
+                existingQual.mirrorUrls = Array.from(merged);
+                existingQual.serverCount = existingQual.mirrorUrls.length;
             }
         }
 
@@ -1125,8 +1233,18 @@ export function parseRawScrapedDetails(raw: any, targetUrl: string): ParsedMedia
             seriesEpisodes: sortedEpisodes
         };
     } else {
-        // Movie formats (Deduplicate and sort 4K -> 1080p -> 720p -> 480p)
-        const seenMovieFormats = new Set<string>();
+        // Movie formats (Preserve all mirror URLs and sort 4K -> 1080p -> 720p -> 480p)
+        const collectOptMirrors = (o: any): string[] => {
+            const list: string[] = [];
+            if (o.link_url) list.push(o.link_url);
+            if (Array.isArray(o.mirror_urls)) {
+                for (const m of o.mirror_urls) {
+                    if (m && !list.includes(m)) list.push(m);
+                }
+            }
+            return list;
+        };
+        const movieFormatMap = new Map<string, ParsedMovieFormat>();
         const movieFormats: ParsedMovieFormat[] = [];
 
         options.forEach((opt, idx) => {
@@ -1138,21 +1256,30 @@ export function parseRawScrapedDetails(raw: any, targetUrl: string): ParsedMedia
 
             const sz = opt.size || cleanFileSize(opt.label);
             const mKey = `${res}_${sz}_${opt.label}`.toLowerCase();
-            if (seenMovieFormats.has(mKey)) return;
-            seenMovieFormats.add(mKey);
+            const optMirrors = collectOptMirrors(opt);
+            const existingFmt = movieFormatMap.get(mKey);
+            if (existingFmt) {
+                const merged = new Set([...(existingFmt.mirrorUrls || []), ...optMirrors]);
+                existingFmt.mirrorUrls = Array.from(merged);
+                existingFmt.serverCount = existingFmt.mirrorUrls.length;
+                return;
+            }
 
             const qKey = "format_" + (opt.label || `opt_${idx}`).toLowerCase().replace(/[^a-z0-9]/g, "_");
             const isRec = /720p.*hevc|hevc.*720p/i.test(opt.label) || (!options.some(x => /hevc/i.test(x.label)) && /720p/i.test(opt.label));
 
-            movieFormats.push({
+            const fmtObj: ParsedMovieFormat = {
                 qualityKey: qKey,
                 label: opt.label,
                 resolution: res,
                 fileSize: sz,
                 isRecommended: isRec,
-                serverCount: 1,
-                linkUrl: opt.link_url || ""
-            });
+                serverCount: Math.max(1, optMirrors.length),
+                linkUrl: optMirrors[0] || "",
+                mirrorUrls: optMirrors
+            };
+            movieFormatMap.set(mKey, fmtObj);
+            movieFormats.push(fmtObj);
         });
 
         movieFormats.sort((a, b) => (qualOrder[b.resolution] || 0) - (qualOrder[a.resolution] || 0));

@@ -1071,10 +1071,11 @@ app.post("/api/media/details", requireMod, async (req: any, res) => {
             }
         }
 
-        // Pre-validate movie formats (verify upstream CDN health) so modal opens with accurate broken badges
-        if (!parsed.isSeries && parsed.movieFormats && parsed.movieFormats.length > 0) {
+        // Pre-validate movie formats and series batch packs so modal opens with accurate working/broken badges
+        const formatsToValidate = !parsed.isSeries ? parsed.movieFormats : parsed.seriesBatches;
+        if (formatsToValidate && formatsToValidate.length > 0) {
             try {
-                await Promise.all(parsed.movieFormats.map(async (f) => {
+                await Promise.all(formatsToValidate.map(async (f) => {
                     if (!f.linkUrl) return;
                     try {
                         const resolved = await resolveSpecificFormatLink(chosenUrl, f.qualityKey, f.linkUrl);
@@ -1091,9 +1092,9 @@ app.post("/api/media/details", requireMod, async (req: any, res) => {
                     }
                 }));
 
-                const hasWorkingRec = parsed.movieFormats.some(f => f.isRecommended && !(f as any).isBroken);
+                const hasWorkingRec = formatsToValidate.some(f => f.isRecommended && !(f as any).isBroken);
                 if (!hasWorkingRec) {
-                    const working = parsed.movieFormats.filter(f => !(f as any).isBroken);
+                    const working = formatsToValidate.filter(f => !(f as any).isBroken);
                     if (working.length > 0) {
                         const pref1080 = working.find(f => /1080p/i.test(f.resolution || f.label || ""));
                         if (pref1080) {
@@ -1182,12 +1183,14 @@ app.post("/api/download-specific", requireMod, async (req: any, res) => {
         try {
             if (targetUrl) {
                 const formats = await getMediaFormatDetails(targetUrl);
-                if (formats?.movieFormats && formats.movieFormats.length > 0) {
-                    const alt = formats.movieFormats.find(f => f.resolution && f.resolution !== failedResolution && f.resolution !== "480p");
+                const altPool = formats?.movieFormats?.length ? formats.movieFormats : (formats?.seriesBatches || []);
+                if (altPool.length > 0) {
+                    const alt = altPool.find(f => !(f as any).isBroken && f.resolution && f.resolution !== failedResolution && f.resolution !== "480p")
+                        || altPool.find(f => f.resolution && f.resolution !== failedResolution && f.resolution !== "480p");
                     if (alt) {
                         suggestedResolution = alt.resolution;
                     } else {
-                        const anyAlt = formats.movieFormats.find(f => f.resolution && f.resolution !== failedResolution);
+                        const anyAlt = altPool.find(f => f.resolution && f.resolution !== failedResolution);
                         if (anyAlt) suggestedResolution = anyAlt.resolution;
                     }
                 }

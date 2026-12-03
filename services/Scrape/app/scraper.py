@@ -6,7 +6,7 @@ import os
 import re
 import time
 import urllib.parse
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 from bs4 import BeautifulSoup
 from curl_cffi.requests import AsyncSession
 
@@ -33,21 +33,45 @@ _cached_modlist_mirrors: Optional[Dict[str, str]] = None
 def _rot13(s: str) -> str:
     return codecs.decode(s, "rot_13")
 
-def _decode_greenmotors_payload(payload: str) -> Optional[str]:
+def _is_homepage_url(url: str) -> bool:
+    """Returns True if the URL points to a bare site root/homepage rather than a file or gateway path."""
+    if not url:
+        return True
     try:
-        d1 = base64.b64decode(payload).decode("utf-8")
-        d2 = base64.b64decode(d1).decode("utf-8")
+        parsed = urllib.parse.urlparse(url.strip())
+        if parsed.scheme not in ("http", "https") or not parsed.netloc:
+            return True
+        return parsed.path in ("", "/") and not parsed.query
+    except Exception:
+        return True
+
+
+def _decode_greenmotors_payload(payload: str, quiet: bool = False) -> Optional[str]:
+    def _b64_decode(val: str) -> bytes:
+        clean = val.strip()
+        clean += "=" * (-len(clean) % 4)
+        try:
+            return base64.b64decode(clean)
+        except Exception:
+            return base64.urlsafe_b64decode(clean)
+
+    try:
+        d1 = _b64_decode(payload).decode("utf-8")
+        d2 = _b64_decode(d1).decode("utf-8")
         d3 = _rot13(d2)
-        d4 = base64.b64decode(d3).decode("utf-8")
+        d4 = _b64_decode(d3).decode("utf-8")
         data = json.loads(d4)
         if isinstance(data, dict) and "o" in data:
-            target = base64.b64decode(data["o"]).decode("utf-8")
-            # Filter out screenshot image hosts
+            target = _b64_decode(data["o"]).decode("utf-8").strip()
+            # Filter out screenshot image hosts and bare site homepages
             if any(img_host in target.lower() for img_host in ["extraimage.", "imgbb.", "postimg.", "pixhost.", "imagebam."]):
+                return None
+            if _is_homepage_url(target):
                 return None
             return target
     except Exception as e:
-        print(f"[GREENMOTORS DECODE ERROR]: {e}")
+        if not quiet:
+            print(f"[GREENMOTORS DECODE ERROR]: {e}")
     return None
 
 
@@ -539,26 +563,31 @@ class CloudflareScraper:
         "hubcloud", "hubdrive", "hblinks", "greenmount", "greenmotors", "mediator", "search-recover",
         "leechpro", "modpro", "links.", "techmny", "fastdl", "fast-dl", "vcloud", "hubcdn", "hdstream4u",
         "nexdrive", "cloud.unblockedgames", "unblockedgames", "gdirect", "gdflix", "filepress", "pixeldrain", "drive",
-        "multicloudlinks", "multidownload", "dr1."
+        "multicloudlinks", "multidownload", "dr1.", "gamerxyt", "hubstream", "linkrit", "buzzheavier", "gofile"
     ]
 
     @classmethod
+    def _is_homepage_or_nav_url(cls, href: str) -> bool:
+        return _is_homepage_url(href)
+
+    @classmethod
     def is_intermediate_url(cls, url: str) -> bool:
-        if not url:
+        if not url or cls._is_homepage_or_nav_url(url):
             return False
         u = url.lower()
-        if any(cdn in u for cdn in ["video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev", "r2.dev", "r2.cloudflarestorage.com"]):
+        if any(cdn in u for cdn in ["video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev", "r2.dev", "r2.cloudflarestorage.com", "storage.googleapis.com"]):
             return False
         return any(gw in u for gw in cls.GATEWAY_DOMAINS)
 
     @classmethod
     def _is_valid_download_gateway_url(cls, href: str) -> bool:
-        if not href:
+        if not href or cls._is_homepage_or_nav_url(href):
             return False
         h = href.lower()
         if any(bad in h for bad in [
             "/how-to-", "telegram", "t.me", "#", "report", "/category/", "/tag/", "/author/",
-            "/page/", "/genre/", "google.com", "whatsapp", "extraimage.", "imgbb.", "postimg.", "pixhost.", "imagebam."
+            "/page/", "/genre/", "google.com", "whatsapp", "extraimage.", "imgbb.", "postimg.", "pixhost.", "imagebam.",
+            "tinyurl.com", "one.one.one.one", "/admin", "/login"
         ]):
             return False
         return any(gw in h for gw in cls.GATEWAY_DOMAINS)
@@ -662,11 +691,29 @@ class CloudflareScraper:
                 if not any(k in img_alt for k in ["download", "torrent", "gdrive", "direct"]):
                     continue
 
-            # If anchor text is empty or purely navigational/category words
-            nav_words = ["movie", "movies", "hollywood", "bollywood", "how to download", "how to download ?", "telegram", "watch online", "click here", "join our telegram"]
-            if not a_text or any(a_text.strip().lower() == nw for nw in nav_words):
-                if not re.search(r'\b(?:480p|720p|1080p|2160p|4k|download|episode|ep|batch|pack|zip|links)\b', a_text, re.I):
+            # If anchor text is empty or purely navigational / brand / category words
+            nav_words = [
+                "movie", "movies", "hollywood", "bollywood", "how to download", "how to download ?",
+                "telegram", "watch online", "click here", "join our telegram", "hdhub4u", "hdhub4u.tv",
+                "hdhub4u.hot", "hdhub4u.ms", "hdhub4u.gratis", "vegamovies", "moviesmod", "uhdmovies",
+                "moviesleech", "4khdhub", "official", "home", "home🏠"
+            ]
+            a_norm = a_text.strip().lower()
+            has_dl_in_a = bool(re.search(
+                r'\b(?:480p|720p|1080p|2160p|4k|download|episode|ep|batch|pack|zip|links?|g-?drive|hubcloud|hubdrive|hubcdn|direct|server|\d+(?:\.\d+)?\s*(?:gb|mb))\b',
+                a_text,
+                re.I
+            ))
+            if not a_text or any(a_norm == nw for nw in nav_words) or (
+                re.search(r'(?:hdhub4u|vegamovies|moviesmod|uhdmovies|moviesleech|4khdhub|avoid\s+fake|official\s+domain)', a_text, re.I)
+                and not has_dl_in_a
+            ):
+                if not has_dl_in_a:
                     continue
+
+            # Reject inline brand/nav links embedded inside a long post synopsis paragraph (>220 chars)
+            if len(parent_text) > 220 and not has_dl_in_a:
+                continue
 
             # Must have either explicit resolution, size, or download keywords in link or immediate context
             if not re.search(r'\b(?:480p|720p|1080p|2160p|4k|batch|pack|zip|episode|ep|download|g-drive|drive|links)\b', a_text + " " + parent_text, re.I):
@@ -686,7 +733,7 @@ class CloudflareScraper:
             for h in prev_headings:
                 if any(k in h for k in ["single episode", "episode links", "episodes links"]):
                     break
-                if any(k in h for k in ["download links", "zip", "batch", "pack", "full season", "full series", "complete", "season 1", "season 2", "season 3", "season 4"]):
+                if any(k in h for k in ["download links", "zip", "batch", "pack", "full season", "full series", "complete", "season 1", "season 2", "season 3", "season 4", "season 5"]):
                     is_before_single_eps = True
                     break
 
@@ -732,7 +779,8 @@ class CloudflareScraper:
                 ep_val = None
                 is_batch_val = False
 
-            options.append({
+            opt_idx = len(options)
+            opt_obj = {
                 "label": opt_label,
                 "quality": res,
                 "size": size,
@@ -742,25 +790,78 @@ class CloudflareScraper:
                 "link_url": href,
                 "server_name": "Direct Fast CDN",
                 "server_type": "💾 Fast Server"
-            })
+            }
+            options.append(opt_obj)
 
-        # Process any sub-archive tasks concurrently
+            # Expand HubDrive /packs/ pages so batch points directly to its .zip file AND individual episodes are also surfaced
+            if "hubdrive." in href.lower() and "/packs/" in href.lower():
+                archive_tasks.append(("hubdrive_pack", opt_idx, href, res, size, full_context))
+
+        # Process any sub-archive & HubDrive /packs/ tasks concurrently
         if archive_tasks and session:
-            async def fetch_archive(arch_url: str, arch_res: str, arch_sz: str, arch_ctx: str):
+            async def fetch_archive(task):
+                if isinstance(task, tuple) and len(task) == 6 and task[0] == "hubdrive_pack":
+                    _, opt_idx, pack_url, arch_res, arch_sz, arch_ctx = task
+                    try:
+                        pack_res_obj = await session.get(pack_url, headers=headers, timeout=DEFAULT_TIMEOUT)
+                        pack_soup = BeautifulSoup(pack_res_obj.text, "html.parser")
+                        base_pack_url = str(pack_res_obj.url or pack_url)
+                        zip_links: List[Tuple[str, str]] = []
+                        eps: List[Dict[str, Any]] = []
+                        seen_pack_urls: Set[str] = set()
+                        for pack_a in pack_soup.find_all("a"):
+                            raw_h = (pack_a.get("href") or "").strip()
+                            if not raw_h or raw_h.startswith("#"):
+                                continue
+                            h = urllib.parse.urljoin(base_pack_url, raw_h)
+                            if h in seen_pack_urls or cls._is_homepage_or_nav_url(h):
+                                continue
+                            if "/file/" not in h.lower() and not cls._is_valid_download_gateway_url(h):
+                                continue
+                            seen_pack_urls.add(h)
+                            row = pack_a.find_parent(["div", "li", "tr"])
+                            row_text = row.get_text(" ", strip=True) if row else pack_a.get_text(" ", strip=True)
+                            ep_n = cls.extract_episode_number(row_text)
+                            ep_sz = cls._extract_clean_size(row_text)
+                            is_zip = bool(re.search(r'\.(?:zip|rar|7z|tar)(?:\s|$)', row_text, re.I)) or (
+                                not ep_n and bool(re.search(r'\b(?:batch|pack|complete|full\s*season)\b', row_text, re.I))
+                            )
+                            if is_zip:
+                                zip_links.append((h, ep_sz))
+                            elif ep_n:
+                                eps.append({
+                                    "label": f"Episode {ep_n:02d} [{arch_res}]" + (f" [{ep_sz}]" if ep_sz else ""),
+                                    "quality": arch_res,
+                                    "size": ep_sz or "",
+                                    "is_batch": False,
+                                    "episode_num": ep_n,
+                                    "category_type": "episode",
+                                    "link_url": h,
+                                    "server_name": "Direct Fast CDN",
+                                    "server_type": "💾 Fast Server"
+                                })
+                        return ("hubdrive_pack", opt_idx, pack_url, zip_links, eps)
+                    except Exception as e:
+                        print(f"[HUBDRIVE PACK FETCH ERROR] {pack_url}: {e}")
+                        return ("hubdrive_pack", opt_idx, pack_url, [], [])
+
+                arch_url, arch_res, arch_sz, arch_ctx = task
                 try:
                     arch_res_obj = await session.get(arch_url, headers=headers, timeout=DEFAULT_TIMEOUT)
                     arch_soup = BeautifulSoup(arch_res_obj.text, "html.parser")
+                    base_arch_url = str(arch_res_obj.url or arch_url)
                     eps = []
                     for arch_a in arch_soup.find_all("a"):
-                        h = arch_a.get("href", "").strip()
+                        raw_h = (arch_a.get("href") or "").strip()
+                        h = urllib.parse.urljoin(base_arch_url, raw_h) if raw_h else ""
                         t = arch_a.get_text(" ", strip=True)
-                        m_ep = re.search(r'\b(?:episode|ep)\s*([0-9]{1,3})\b', t, re.I)
-                        if m_ep and cls._is_valid_download_gateway_url(h):
-                            ep_n = int(m_ep.group(1))
+                        ep_n = cls.extract_episode_number(t)
+                        if ep_n and cls._is_valid_download_gateway_url(h):
+                            ep_sz = cls._extract_clean_size(t) or arch_sz
                             eps.append({
-                                "label": f"Episode {ep_n:02d} [{arch_res}]" + (f" [{arch_sz}]" if arch_sz else ""),
+                                "label": f"Episode {ep_n:02d} [{arch_res}]" + (f" [{ep_sz}]" if ep_sz else ""),
                                 "quality": arch_res,
-                                "size": arch_sz,
+                                "size": ep_sz,
                                 "is_batch": False,
                                 "episode_num": ep_n,
                                 "category_type": "episode",
@@ -768,14 +869,30 @@ class CloudflareScraper:
                                 "server_name": "Direct Fast CDN",
                                 "server_type": "💾 Fast Server"
                             })
-                    return eps
+                    return ("archive", eps)
                 except Exception as e:
                     print(f"[ARCHIVE FETCH ERROR] {arch_url}: {e}")
-                    return []
+                    return ("archive", [])
 
-            results = await asyncio.gather(*[fetch_archive(u, q, s, c) for u, q, s, c in archive_tasks])
-            for ep_list in results:
-                options.extend(ep_list)
+            results = await asyncio.gather(*[fetch_archive(t) for t in archive_tasks])
+            remove_indices: Set[int] = set()
+            for res_item in results:
+                if res_item[0] == "hubdrive_pack":
+                    _, opt_idx, pack_url, zip_links, eps = res_item
+                    if zip_links:
+                        primary_zip, zip_sz = zip_links[0]
+                        options[opt_idx]["link_url"] = primary_zip
+                        if zip_sz and not options[opt_idx].get("size"):
+                            options[opt_idx]["size"] = zip_sz
+                        options[opt_idx]["mirror_urls"] = [z[0] for z in zip_links] + [pack_url]
+                    elif eps:
+                        # Pack page contained only individual episodes and no batch archive
+                        remove_indices.add(opt_idx)
+                    options.extend(eps)
+                else:
+                    options.extend(res_item[1])
+            if remove_indices:
+                options = [opt for idx, opt in enumerate(options) if idx not in remove_indices]
 
         # Backward compatible downloads dictionary with standardized batch_ and episode_ keys
         downloads_map = {}
@@ -791,12 +908,16 @@ class CloudflareScraper:
             else:
                 k = re.sub(r'[^a-zA-Z0-9_]+', '_', opt['label'].lower()).strip('_')
 
-            downloads_map.setdefault(k, []).append({
-                "server_name": opt["server_name"],
-                "server_type": opt["server_type"],
-                "download_url": opt["link_url"],
-                "file_size": opt["size"]
-            })
+            urls_to_add = [opt["link_url"]] + [u for u in (opt.get("mirror_urls") or []) if u and u != opt["link_url"]]
+            existing_bucket = downloads_map.setdefault(k, [])
+            for dl_u in urls_to_add:
+                if not any(item.get("download_url") == dl_u for item in existing_bucket):
+                    existing_bucket.append({
+                        "server_name": opt["server_name"],
+                        "server_type": opt["server_type"],
+                        "download_url": dl_u,
+                        "file_size": opt["size"]
+                    })
 
         poster = ""
         img = soup.find("img", class_=lambda c: c and any(k in c for k in ["attachment", "post", "thumb", "entry"]))
@@ -873,73 +994,233 @@ class CloudflareScraper:
         """Instant 0-second bypass of mediator redirect sites (greenmotors, unblockedgames, modpro, etc.)."""
         ref = referer or _cached_active_domain or "https://new6.hdhub4u.cl/"
         headers = cls._get_browser_headers(referer=ref)
+        cur_url = link_url
+        visited: Set[str] = set()
+
         async with AsyncSession(impersonate=impersonate, verify=False) as session:
-            try:
-                # ModPro / UnblockedGames auto-bypass
-                if "unblockedgames" in link_url or "links.modpro" in link_url or "leechpro" in link_url:
-                    res1 = await session.get(link_url, headers=headers, timeout=15)
-                    soup1 = BeautifulSoup(res1.text, "html.parser")
-                    form1 = soup1.find("form", id="landing")
-                    if form1:
-                        data1 = {inp.get("name"): inp.get("value") for inp in form1.find_all("input")}
-                        res2 = await session.post("https://cloud.unblockedgames.world/", data=data1, headers={**headers, "Referer": link_url}, timeout=15)
-                        soup2 = BeautifulSoup(res2.text, "html.parser")
-                        form2 = soup2.find("form", id="landing")
-                        if form2:
-                            act2 = form2.get("action") or "https://cloud.unblockedgames.world/"
-                            act2_url = act2 if act2.startswith("http") else urllib.parse.urljoin("https://cloud.unblockedgames.world/", act2)
-                            data2 = {inp.get("name"): inp.get("value") for inp in form2.find_all("input")}
-                            res3 = await session.post(act2_url, data=data2, headers={**headers, "Referer": "https://cloud.unblockedgames.world/"}, timeout=15)
-                            
-                            m_cookie = re.search(r"s_343\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]", res3.text)
-                            m_go = re.search(r"c\.setAttribute\s*\(\s*['\"]href['\"]\s*,\s*['\"]([^'\"]+)['\"]", res3.text)
-                            if m_cookie and m_go:
-                                c_name, c_val = m_cookie.group(1), m_cookie.group(2)
-                                res4 = await session.get(m_go.group(1), cookies={c_name: c_val}, headers={**headers, "Referer": act2_url}, timeout=15)
-                                m_ref = re.search(r'url=([^"\'\s>]+)', res4.text, re.I)
-                                if m_ref:
-                                    return m_ref.group(1)
+            for _hop in range(3):
+                if not cur_url or cur_url in visited:
+                    break
+                visited.add(cur_url)
+                next_url: Optional[str] = None
+                hop_headers = {**headers, "Referer": ref if _hop == 0 else cur_url}
 
-                # Greenmotors / Greenmount / Homelander mediator bypass (requires valid Referer)
-                res = await session.get(link_url, headers=headers, timeout=DEFAULT_TIMEOUT)
-                
-                # Check s('o', '...')
-                m_s = re.search(r"s\s*\(\s*['\"]o['\"]\s*,\s*['\"]([A-Za-z0-9+/=]{30,})['\"]", res.text)
-                if m_s:
-                    target = _decode_greenmotors_payload(m_s.group(1))
-                    if target:
-                        return target
+                try:
+                    # ModPro / UnblockedGames auto-bypass
+                    if "unblockedgames" in cur_url.lower() or "links.modpro" in cur_url.lower() or "leechpro" in cur_url.lower():
+                        res1 = await session.get(cur_url, headers=hop_headers, timeout=15)
+                        soup1 = BeautifulSoup(res1.text, "html.parser")
+                        form1 = soup1.find("form", id="landing")
+                        if form1:
+                            data1 = {inp.get("name"): inp.get("value") for inp in form1.find_all("input")}
+                            res2 = await session.post("https://cloud.unblockedgames.world/", data=data1, headers={**hop_headers, "Referer": cur_url}, timeout=15)
+                            soup2 = BeautifulSoup(res2.text, "html.parser")
+                            form2 = soup2.find("form", id="landing")
+                            if form2:
+                                act2 = form2.get("action") or "https://cloud.unblockedgames.world/"
+                                act2_url = act2 if act2.startswith("http") else urllib.parse.urljoin("https://cloud.unblockedgames.world/", act2)
+                                data2 = {inp.get("name"): inp.get("value") for inp in form2.find_all("input")}
+                                res3 = await session.post(act2_url, data=data2, headers={**hop_headers, "Referer": "https://cloud.unblockedgames.world/"}, timeout=15)
 
-                # Check large base64 strings in scripts
-                for m_str in re.finditer(r"['\"]([A-Za-z0-9+/=]{60,})['\"]", res.text):
-                    target = _decode_greenmotors_payload(m_str.group(1))
-                    if target and target.startswith("http"):
-                        return target
+                                m_cookie = re.search(r"s_343\s*\(\s*['\"]([^'\"]+)['\"]\s*,\s*['\"]([^'\"]+)['\"]", res3.text)
+                                m_go = re.search(r"c\.setAttribute\s*\(\s*['\"]href['\"]\s*,\s*['\"]([^'\"]+)['\"]", res3.text)
+                                if m_cookie and m_go:
+                                    c_name, c_val = m_cookie.group(1), m_cookie.group(2)
+                                    res4 = await session.get(m_go.group(1), cookies={c_name: c_val}, headers={**hop_headers, "Referer": act2_url}, timeout=15)
+                                    m_ref = re.search(r'url=([^"\'\s>]+)', res4.text, re.I)
+                                    if m_ref and not cls._is_homepage_or_nav_url(m_ref.group(1)):
+                                        next_url = m_ref.group(1)
 
-                m_target = re.search(r'const\s+TARGET_URL\s*=\s*["\']([^"\']+)["\']', res.text)
-                if m_target:
-                    return m_target.group(1)
-                m_href = re.search(r'href=["\']([^"\']*(?:hubcloud|hubdrive|hblinks|hubcdn)[^"\']*)["\']', res.text, re.I)
-                if m_href:
-                    return m_href.group(1)
-            except Exception as e:
-                print(f"[BYPASS ERROR] {link_url}: {e}")
-        return link_url
+                    if not next_url:
+                        # Greenmotors / Greenmount / Homelander mediator bypass (requires valid Referer)
+                        res = await session.get(cur_url, headers=hop_headers, timeout=DEFAULT_TIMEOUT)
+
+                        def _accept_candidate(cand: Optional[str]) -> Optional[str]:
+                            if not cand or not cand.startswith("http"):
+                                return None
+                            if cls._is_homepage_or_nav_url(cand):
+                                return None
+                            low = cand.lower()
+                            if any(bad in low for bad in ["extraimage.", "imgbb.", "postimg.", "pixhost.", "imagebam.", "telegram", "t.me", "facebook", "twitter"]):
+                                return None
+                            if cand in visited:
+                                return None
+                            return cand
+
+                        # 1. Check all s('o', '...') encoded payloads
+                        for m_s in re.finditer(r"s\s*\(\s*['\"]o['\"]\s*,\s*['\"]([A-Za-z0-9+/=_-]{30,})['\"]", res.text):
+                            cand = _accept_candidate(_decode_greenmotors_payload(m_s.group(1)))
+                            if cand:
+                                next_url = cand
+                                break
+
+                        # 2. Check all large base64 strings in scripts
+                        if not next_url:
+                            for m_str in re.finditer(r"['\"]([A-Za-z0-9+/=_-]{60,})['\"]", res.text):
+                                cand = _accept_candidate(_decode_greenmotors_payload(m_str.group(1), quiet=True))
+                                if cand:
+                                    next_url = cand
+                                    break
+
+                        # 3. Check TARGET_URL / JS location redirects / meta refresh
+                        if not next_url:
+                            for pat in [
+                                r'const\s+TARGET_URL\s*=\s*["\']([^"\']+)["\']',
+                                r'(?:window\.)?location(?:\.href)?\s*=\s*["\']([^"\']+)["\']',
+                                r'location\.replace\s*\(\s*["\']([^"\']+)["\']\s*\)',
+                                r'<meta[^>]+http-equiv=["\']refresh["\'][^>]+content=["\'][^"\']*url=([^"\'\s>]+)',
+                            ]:
+                                for m_pat in re.finditer(pat, res.text, re.I):
+                                    cand = _accept_candidate(m_pat.group(1))
+                                    if cand:
+                                        next_url = cand
+                                        break
+                                if next_url:
+                                    break
+
+                        # 4. Check all direct gateway anchors in body
+                        if not next_url:
+                            for m_href in re.finditer(r'href=["\']([^"\']*(?:hubcloud|hubdrive|hblinks|hubcdn|hdstream4u|multicloudlinks|nexdrive|pixeldrain)[^"\']*)["\']', res.text, re.I):
+                                cand = _accept_candidate(m_href.group(1))
+                                if cand:
+                                    next_url = cand
+                                    break
+
+                    if not next_url:
+                        break
+                    cur_url = next_url
+                    low_next = cur_url.lower()
+                    # Continue bypassing only if next_url is still a mediator redirector
+                    if not any(m in low_next for m in ["greenmount", "greenmotors", "unblockedgames", "links.modpro"]):
+                        return cur_url
+                except Exception as e:
+                    print(f"[BYPASS ERROR] {cur_url}: {e}")
+                    break
+
+        return cur_url if cur_url != link_url else link_url
+
+    @staticmethod
+    def _is_direct_cdn_url(url: str) -> bool:
+        u = (url or "").lower()
+        return any(k in u for k in [
+            "video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev",
+            "r2.dev", "pub-", "r2.cloudflarestorage.com", "storage.googleapis.com", "gpdl.",
+            "fsl-", "fsl.", "s3.amazonaws.com"
+        ]) or bool(re.search(r'\.(?:mkv|mp4|zip|rar|7z)(?:$|[?#])|response-content-disposition=', u))
 
     @classmethod
-    async def extract_final_download_links(cls, link_url: str, impersonate: str = DEFAULT_IMPERSONATE) -> Dict[str, Any]:
-        """Resolves intermediate URLs (HubCloud, HubDrive, HBLinks, NexDrive, FastDL, UnblockedGames) into direct streaming CDN URLs."""
+    def _merge_resolved_results(
+        cls,
+        results: List[Dict[str, Any]],
+        fallback_source_url: str,
+        fallback_filename: str = ""
+    ) -> Dict[str, Any]:
+        merged: List[Dict[str, Any]] = []
+        seen_urls: Set[str] = set()
+        chosen_source = fallback_source_url
+        chosen_name = ""
+        placeholder_names = {"", "Movie Download File", "Direct Download File", "redirecting ...", "HubCloud - File Search"}
+
+        for r in results:
+            if not isinstance(r, dict):
+                continue
+            r_name = (r.get("filename") or "").strip()
+            if r_name and r_name not in placeholder_names and not chosen_name:
+                chosen_name = r_name
+            r_dls = r.get("final_downloads") or []
+            if r_dls and chosen_source == fallback_source_url and r.get("source_url"):
+                chosen_source = r["source_url"]
+            for dl in r_dls:
+                dl_url = (dl.get("download_url") or "").strip()
+                if not dl_url or dl_url in seen_urls or cls._is_homepage_or_nav_url(dl_url):
+                    continue
+                seen_urls.add(dl_url)
+                merged.append(dl)
+
+        if not chosen_name:
+            chosen_name = fallback_filename if fallback_filename and fallback_filename not in placeholder_names else "Movie Download File"
+
+        return {
+            "source_url": chosen_source,
+            "filename": chosen_name,
+            "final_downloads": merged,
+            "total_servers": len(merged),
+            "is_streamable": bool(merged)
+        }
+
+    @classmethod
+    async def _resolve_candidate_urls(
+        cls,
+        candidate_urls: List[str],
+        impersonate: str,
+        visited: Set[str],
+        depth: int,
+        max_candidates: int = 10
+    ) -> List[Dict[str, Any]]:
+        clean_urls: List[str] = []
+        seen_local: Set[str] = set()
+        for u in candidate_urls:
+            cu = (u or "").strip()
+            if not cu or cu in seen_local or cu in visited or cls._is_homepage_or_nav_url(cu):
+                continue
+            seen_local.add(cu)
+            clean_urls.append(cu)
+            if len(clean_urls) >= max_candidates:
+                break
+
+        if not clean_urls:
+            return []
+
+        raw_results = await asyncio.gather(
+            *[cls.extract_final_download_links(cu, impersonate=impersonate, _visited=set(visited), _depth=depth + 1) for cu in clean_urls],
+            return_exceptions=True
+        )
+        return [r for r in raw_results if isinstance(r, dict) and r.get("total_servers", 0) > 0]
+
+    @classmethod
+    async def extract_final_download_links(
+        cls,
+        link_url: str,
+        impersonate: str = DEFAULT_IMPERSONATE,
+        _visited: Optional[Set[str]] = None,
+        _depth: int = 0
+    ) -> Dict[str, Any]:
+        """Resolves intermediate URLs (HubCloud, HubDrive, HBLinks, NexDrive, FastDL, UnblockedGames) into direct streaming CDN URLs, trying all available mirrors."""
+        empty_result = {
+            "source_url": link_url,
+            "filename": "",
+            "final_downloads": [],
+            "total_servers": 0
+        }
+        if not link_url or _depth > 4:
+            return empty_result
+
+        visited = set(_visited) if _visited is not None else set()
+        norm_in = link_url.strip()
+        if norm_in in visited or cls._is_homepage_or_nav_url(norm_in):
+            return empty_result
+        visited.add(norm_in)
+
         ref = _cached_active_domain or "https://new6.hdhub4u.cl/"
         headers = cls._get_browser_headers(referer=ref)
-        target_url = link_url
+        target_url = norm_in
 
-        if any(k in link_url.lower() for k in ["greenmount", "greenmotors", "unblockedgames", "id=", "modpro", "leechpro"]):
-            target_url = await cls.bypass_intermediate_link(link_url, referer=ref, impersonate=impersonate)
+        in_low = norm_in.lower()
+        is_mediator = any(k in in_low for k in ["greenmount", "greenmotors", "unblockedgames", "modpro", "leechpro"]) or (
+            "id=" in in_low and not any(h in in_low for h in ["hubcloud", "gamerxyt", "hubdrive", "hubcdn", "pixeldrain", "hblinks", "r2.", "workers.dev"])
+        )
+        if is_mediator:
+            target_url = (await cls.bypass_intermediate_link(norm_in, referer=ref, impersonate=impersonate)).strip()
+            visited.add(target_url)
 
         url_lower = target_url.lower()
 
+        # Reject bare site homepages or unbypassed mediator redirects immediately
+        if cls._is_homepage_or_nav_url(target_url) or any(m in url_lower for m in ["greenmotors.", "greenmount.", "cloud.unblockedgames"]):
+            return empty_result
+
         # Direct CDN fast-path
-        if any(k in url_lower for k in ["video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev", "r2.dev", "pub-", "r2.cloudflarestorage.com"]):
+        if cls._is_direct_cdn_url(url_lower):
             return {
                 "source_url": target_url,
                 "filename": "Direct Download File",
@@ -953,25 +1234,37 @@ class CloudflareScraper:
                 "is_streamable": True
             }
 
-        # HBLinks URL (e.g. hblinks.lol/archives/...)
+        # HBLinks URL (e.g. hblinks.lol/archives/...) — resolve ALL mirrors concurrently
         if "hblinks." in url_lower:
             try:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                    hb_res = await session.get(target_url, headers={**headers, "Referer": link_url}, timeout=DEFAULT_TIMEOUT)
+                    hb_res = await session.get(target_url, headers={**headers, "Referer": norm_in}, timeout=DEFAULT_TIMEOUT)
                     hb_soup = BeautifulSoup(hb_res.text, "html.parser")
-                    inner_links = []
+                    base_hb = str(hb_res.url or target_url)
+                    inner_links: List[str] = []
                     for a in hb_soup.find_all("a"):
-                        h = a.get("href", "")
-                        if any(k in h.lower() for k in ["hubcloud", "hubdrive", "hubcdn", "pixeldrain", "workers.dev", "drive", "multicloudlinks", "multidownload", "dr1.", "linkrit"]) and not ("hblinks.lol/" in h.lower() and "/archives/" not in h.lower()):
+                        raw_h = (a.get("href") or "").strip()
+                        if not raw_h or raw_h.startswith("#"):
+                            continue
+                        h = urllib.parse.urljoin(base_hb, raw_h)
+                        hl = h.lower()
+                        if cls._is_homepage_or_nav_url(h):
+                            continue
+                        if "hblinks." in hl and "/archives/" not in hl and "/file/" not in hl:
+                            continue
+                        if any(k in hl for k in [
+                            "hubcloud", "hubdrive", "hubcdn", "hdstream4u", "pixeldrain", "workers.dev", "r2.",
+                            "multicloudlinks", "multidownload", "dr1.", "linkrit", "gdflix", "gdirect",
+                            "fastdl", "vcloud", "hubstream", "gamerxyt", "filepress", "buzzheavier", "gofile", "drive", "filesdl"
+                        ]):
                             inner_links.append(h)
-                    
-                    if inner_links:
-                        for candidate in inner_links:
-                            candidate_res = await cls.extract_final_download_links(candidate, impersonate=impersonate)
-                            if candidate_res.get("total_servers", 0) > 0:
-                                return candidate_res
+
+                    sub_results = await cls._resolve_candidate_urls(inner_links, impersonate, visited, _depth)
+                    if sub_results:
+                        return cls._merge_resolved_results(sub_results, target_url)
             except Exception as e:
                 print(f"[HBLINKS EXTRACT ERROR] {target_url}: {e}")
+            return empty_result
 
         # MultiCloudLinks & MultiDownload URL
         if any(k in url_lower for k in ["multicloudlinks.", "multidownload."]):
@@ -994,47 +1287,63 @@ class CloudflareScraper:
                     mcl_headers = {**headers, "Referer": "https://hblinks.lol/"}
                     res = await session.get(target_url, headers=mcl_headers, timeout=DEFAULT_TIMEOUT)
                     soup = BeautifulSoup(res.text, "html.parser")
+                    base_mcl = str(res.url or target_url)
                     filename = soup.title.string.replace("Download Links - ", "").replace("MultiCloud", "").strip() if soup.title else ""
-                    raw_links = []
+                    raw_links: List[Dict[str, Any]] = []
+                    sub_gateways: List[str] = []
                     for a in soup.find_all("a"):
-                        h = a.get("href", "")
+                        raw_h = (a.get("href") or "").strip()
+                        if not raw_h or raw_h.startswith("#"):
+                            continue
+                        h = urllib.parse.urljoin(base_mcl, raw_h)
                         t = a.get_text(" ", strip=True)
-                        if not h or not h.startswith("http"):
+                        hl = h.lower()
+                        if not h.startswith("http") or cls._is_homepage_or_nav_url(h):
                             continue
-                        if any(bad in h.lower() for bad in ["facebook", "twitter", "whatsapp", "telegram", "t.me", "about.php", "terms", "privacy", "dmca", "contact", "login", "signup"]):
+                        if any(bad in hl for bad in ["facebook", "twitter", "whatsapp", "telegram", "t.me", "about.php", "terms", "privacy", "dmca", "contact", "login", "signup"]):
                             continue
-                        
-                        # Turbo Download (direct R2 stream)
-                        if "multidownload." in h.lower() or "turbo download" in t.lower():
-                            raw_links.append({
-                                "server_name": "Download [Turbo Fast CDN (R2)]",
-                                "server_type": "💾 Direct Fast CDN",
-                                "download_url": h
-                            })
-                        # Pixeldrain mirror
-                        elif "pixeldra.multicloudlinks" in h.lower() or "pixeldrain" in h.lower():
+
+                        if "multidownload." in hl or "turbo download" in t.lower():
+                            if cls.is_intermediate_url(h) and "/d/" not in hl:
+                                sub_gateways.append(h)
+                            else:
+                                raw_links.append({
+                                    "server_name": "Download [Turbo Fast CDN (R2)]",
+                                    "server_type": "💾 Direct Fast CDN",
+                                    "download_url": h
+                                })
+                        elif "pixeldra.multicloudlinks" in hl or "pixeldrain" in hl:
+                            pd_m = re.search(r"pixeldrain\.(?:dev|com)/u/([a-zA-Z0-9_-]+)", h)
+                            pd_h = f"https://pixeldrain.com/api/file/{pd_m.group(1)}" if pd_m else h
                             raw_links.append({
                                 "server_name": "Download [Pixeldrain Fast Download]",
                                 "server_type": "📦 Pixeldrain Fast Download",
-                                "download_url": h
+                                "download_url": pd_h
                             })
-                        # 10 Gbps instant download or direct mirror
-                        elif any(k in t.lower() for k in ["instant download", "direct download", "10 gbps", "mirror"]):
+                        elif cls.is_intermediate_url(h):
+                            sub_gateways.append(h)
+                        elif any(k in t.lower() for k in ["instant download", "direct download", "10 gbps", "mirror"]) or cls._is_direct_cdn_url(hl):
                             raw_links.append({
                                 "server_name": f"Download [{t}]" if t else "Download [MultiCloud Mirror]",
                                 "server_type": "⚡ Server : 10Gbps High Speed",
                                 "download_url": h
                             })
 
+                    all_results: List[Dict[str, Any]] = []
                     if raw_links:
-                        return {
+                        all_results.append({
                             "source_url": target_url,
-                            "filename": filename or "Movie Download File",
+                            "filename": filename,
                             "final_downloads": raw_links,
                             "total_servers": len(raw_links)
-                        }
+                        })
+                    if sub_gateways:
+                        all_results.extend(await cls._resolve_candidate_urls(sub_gateways, impersonate, visited, _depth))
+                    if all_results:
+                        return cls._merge_resolved_results(all_results, target_url, filename)
             except Exception as mcl_err:
                 print(f"[MULTICLOUDLINKS EXTRACT ERROR]: {mcl_err}")
+            return empty_result
 
         # NexDrive URL (Vegamovies)
         if "nexdrive." in url_lower:
@@ -1042,25 +1351,41 @@ class CloudflareScraper:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
                     res = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
                     soup = BeautifulSoup(res.text, "html.parser")
+                    base_nex = str(res.url or target_url)
                     filename = soup.title.string.strip() if soup.title else ""
-                    raw_links = []
+                    raw_links: List[Dict[str, Any]] = []
+                    sub_gateways: List[str] = []
                     for a in soup.find_all("a"):
-                        h = a.get("href", "")
+                        raw_h = (a.get("href") or "").strip()
+                        h = urllib.parse.urljoin(base_nex, raw_h) if raw_h else ""
                         t = a.get_text(" ", strip=True)
-                        if h and ("http" in h) and not any(k in h.lower() for k in ["telegram", "t.me", "report"]):
+                        if not h.startswith("http") or cls._is_homepage_or_nav_url(h):
+                            continue
+                        if any(k in h.lower() for k in ["telegram", "t.me", "report", "facebook", "twitter", "whatsapp"]):
+                            continue
+                        if cls.is_intermediate_url(h):
+                            sub_gateways.append(h)
+                        elif cls._is_direct_cdn_url(h) or any(k in t.lower() for k in ["download", "fast", "direct", "server", "10gbps"]):
                             raw_links.append({
                                 "server_name": t or "Direct Fast CDN",
                                 "server_type": "💾 Direct Fast CDN",
                                 "download_url": h
                             })
-                    return {
-                        "source_url": target_url,
-                        "filename": filename,
-                        "final_downloads": raw_links,
-                        "total_servers": len(raw_links)
-                    }
-            except Exception:
-                pass
+                    all_results = []
+                    if raw_links:
+                        all_results.append({
+                            "source_url": target_url,
+                            "filename": filename,
+                            "final_downloads": raw_links,
+                            "total_servers": len(raw_links)
+                        })
+                    if sub_gateways:
+                        all_results.extend(await cls._resolve_candidate_urls(sub_gateways, impersonate, visited, _depth))
+                    if all_results:
+                        return cls._merge_resolved_results(all_results, target_url, filename)
+            except Exception as nex_err:
+                print(f"[NEXDRIVE EXTRACT ERROR]: {nex_err}")
+            return empty_result
 
         # HubDrive / HubCDN / HDStream4u URL
         if any(k in url_lower for k in ["hubdrive.", "hubcdn.", "hdstream4u."]):
@@ -1068,35 +1393,30 @@ class CloudflareScraper:
                 async with AsyncSession(impersonate=impersonate, verify=False) as session:
                     res = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
                     soup = BeautifulSoup(res.text, "html.parser")
+                    base_hub = str(res.url or target_url)
                     filename = soup.title.string.replace("HubDrive | ", "").replace("HubCDN | ", "").strip() if soup.title else ""
-                    
-                    hubcloud_url = None
-                    for a in soup.find_all("a"):
-                        href = a.get("href", "")
-                        if "hubcloud" in href and "drive" in href:
-                            hubcloud_url = href
-                            break
 
-                    if hubcloud_url:
-                        return await cls.extract_final_download_links(hubcloud_url, impersonate=impersonate)
-
-                    raw_links = []
+                    raw_links: List[Dict[str, Any]] = []
+                    sub_gateways: List[str] = []
 
                     # 1. Check for hubcdn script redirect (e.g. reurl with ?r= base64 payload containing ?link=)
-                    m_reurl = re.search(r'reurl\s*=\s*["\']([^"\']+)["\']', res.text)
-                    if m_reurl:
+                    for m_reurl in re.finditer(r'reurl\s*=\s*["\']([^"\']+)["\']', res.text):
                         re_val = m_reurl.group(1)
-                        m_r = re.search(r'[?&]r=([A-Za-z0-9+/=]+)', re_val)
+                        m_r = re.search(r'[?&]r=([A-Za-z0-9+/=_-]+)', re_val)
                         if m_r:
                             try:
-                                dec_r = base64.b64decode(m_r.group(1)).decode("utf-8")
+                                r_pad = m_r.group(1) + "=" * (-len(m_r.group(1)) % 4)
+                                try:
+                                    dec_r = base64.b64decode(r_pad).decode("utf-8")
+                                except Exception:
+                                    dec_r = base64.urlsafe_b64decode(r_pad).decode("utf-8")
                                 m_link = re.search(r'[?&]link=([^"\'\s&]+)', dec_r)
-                                direct_link = m_link.group(1) if m_link else None
+                                direct_link = urllib.parse.unquote(m_link.group(1)) if m_link else None
                                 if not direct_link:
-                                    m_r2 = re.search(r'(https://[a-zA-Z0-9._-]+\.r2\.(?:dev|cloudflarestorage\.com)/[a-zA-Z0-9._-]+)', dec_r)
+                                    m_r2 = re.search(r'(https://[a-zA-Z0-9._-]+\.(?:r2\.(?:dev|cloudflarestorage\.com)|workers\.dev|googleusercontent\.com)/[^\s"\'&]+)', dec_r)
                                     if m_r2:
                                         direct_link = m_r2.group(1)
-                                if direct_link:
+                                if direct_link and not cls._is_homepage_or_nav_url(direct_link):
                                     raw_links.append({
                                         "server_name": "Download [Cloudflare R2 Fast CDN]",
                                         "server_type": "💾 Direct Fast CDN",
@@ -1107,21 +1427,63 @@ class CloudflareScraper:
 
                     # 2. Check for HDStream4u / morencius download URLs
                     if "hdstream4u." in url_lower:
-                        m_dl = re.search(r'(https?://[^\s"\'<>]*(?:morencius\.com|hdstream4u\.com)/download/[^\s"\'<>]+)', res.text)
-                        if m_dl:
+                        for m_dl in re.finditer(r'(https?://[^\s"\'<>]*(?:morencius\.com|hdstream4u\.com)/download/[^\s"\'<>]+)', res.text):
                             raw_links.append({
                                 "server_name": "Download [HDStream4u Server]",
                                 "server_type": "⚡ Fast Streaming Server",
                                 "download_url": m_dl.group(1)
                             })
 
-                    # 3. Check for standard anchor links (R2, Google Storage, Pixeldrain, gpdl, workers.dev)
+                    # 3. Special handling for HubDrive /packs/ pages (relative /file/... batch zip & mirrors)
+                    if "hubdrive." in url_lower and "/packs/" in url_lower:
+                        zip_files: List[str] = []
+                        other_files: List[str] = []
+                        for a in soup.find_all("a"):
+                            raw_h = (a.get("href") or "").strip()
+                            if not raw_h or raw_h.startswith("#"):
+                                continue
+                            h = urllib.parse.urljoin(base_hub, raw_h)
+                            if cls._is_homepage_or_nav_url(h):
+                                continue
+                            if "/file/" in h.lower():
+                                row = a.find_parent(["div", "li", "tr"])
+                                row_text = row.get_text(" ", strip=True) if row else a.get_text(" ", strip=True)
+                                ep_n = cls.extract_episode_number(row_text)
+                                is_zip = bool(re.search(r'\.(?:zip|rar|7z|tar)(?:\s|$)', row_text, re.I)) or (
+                                    not ep_n and bool(re.search(r'\b(?:batch|pack|complete|full\s*season)\b', row_text, re.I))
+                                )
+                                if is_zip:
+                                    zip_files.append(h)
+                                else:
+                                    other_files.append(h)
+                            elif any(gw in h.lower() for gw in ["hubcloud", "hubcdn", "hblinks", "multicloudlinks", "gdflix", "pixeldrain"]):
+                                sub_gateways.append(h)
+
+                        # Prefer explicit .zip/batch pack entries first; fall back to single-file pack only if only 1 file exists
+                        pack_targets = zip_files + sub_gateways
+                        if not pack_targets and len(other_files) == 1:
+                            pack_targets = other_files
+                        if pack_targets:
+                            sub_results = await cls._resolve_candidate_urls(pack_targets, impersonate, visited, _depth)
+                            if sub_results:
+                                return cls._merge_resolved_results(sub_results, target_url, filename)
+
+                    # 4. Collect ALL direct CDN anchors AND ALL candidate gateway mirrors (never stop at first!)
                     for a in soup.find_all("a"):
-                        h = a.get("href", "")
-                        if any(x in h for x in ["r2.cloudflarestorage.com", "storage.googleapis.com", "pixeldrain", "gpdl.", "workers.dev", "r2.dev"]):
+                        raw_h = (a.get("href") or "").strip()
+                        if not raw_h or raw_h.startswith("#"):
+                            continue
+                        h = urllib.parse.urljoin(base_hub, raw_h)
+                        hl = h.lower()
+                        if cls._is_homepage_or_nav_url(h) or h in visited:
+                            continue
+                        if any(bad in hl for bad in ["telegram", "t.me", "report", "/admin", "/login", "tinyurl.com", "google.com/search", "one.one.one.one"]):
+                            continue
+
+                        if any(x in hl for x in ["r2.cloudflarestorage.com", "storage.googleapis.com", "pixeldrain", "gpdl.", "workers.dev", "r2.dev", "video-downloads.googleusercontent.com", "s3.amazonaws.com"]):
                             stype = "💾 Direct Download File (Fast CDN)"
                             sname = a.get_text(strip=True) or stype
-                            if "pixeldrain" in h:
+                            if "pixeldrain" in hl:
                                 stype = "📦 Pixeldrain Fast Download"
                                 pd_m = re.search(r"pixeldrain\.(?:dev|com)/u/([a-zA-Z0-9_-]+)", h)
                                 if pd_m:
@@ -1131,128 +1493,224 @@ class CloudflareScraper:
                                 "server_type": stype,
                                 "download_url": h
                             })
+                        elif any(gw in hl for gw in [
+                            "hubcloud.", "gamerxyt.", "hubcdn.", "hdstream4u.", "hblinks.", "multicloudlinks.",
+                            "multidownload.", "gdflix.", "gdirect.", "fastdl.", "vcloud.", "filepress.", "buzzheavier.", "gofile."
+                        ]) or ("hubdrive." in hl and "/file/" in hl):
+                            sub_gateways.append(h)
+
+                    all_results = []
                     if raw_links:
-                        return {
+                        all_results.append({
                             "source_url": target_url,
                             "filename": filename or "Movie Download File",
                             "final_downloads": raw_links,
                             "total_servers": len(raw_links)
-                        }
+                        })
+                    if sub_gateways:
+                        all_results.extend(await cls._resolve_candidate_urls(sub_gateways, impersonate, visited, _depth))
+                    if all_results:
+                        return cls._merge_resolved_results(all_results, target_url, filename)
             except Exception as hub_err:
                 print(f"[HUBDRIVE/HUBCDN EXTRACT ERROR]: {hub_err}")
+            return empty_result
 
-        # HubCloud URL (e.g. hubcloud.cx/drive/..., hubcloud.ist/drive/...)
+        # HubCloud / Gamerxyt / File Gateway URL
+        if not (
+            any(k in url_lower for k in ["hubcloud.", "gamerxyt.", "vcloud.", "fastdl.", "fast-dl.", "gdflix.", "gdirect.", "filepress."])
+            or "/drive/" in url_lower
+            or "/file/" in url_lower
+            or cls.is_intermediate_url(target_url)
+        ):
+            return empty_result
+
         try:
             async with AsyncSession(impersonate=impersonate, verify=False) as session:
                 res1 = await session.get(target_url, headers=headers, timeout=DEFAULT_TIMEOUT)
+                final_r1_url = str(res1.url or target_url)
+                if "search-recover.php" in final_r1_url.lower() and (
+                    "invalid from_ac token" in res1.text.lower() or "search is disabled" in res1.text.lower()
+                ):
+                    print(f"[SCRAPER] HubCloud link removed / search-recover disabled: {final_r1_url}")
+                    return {
+                        "source_url": final_r1_url,
+                        "filename": "HubCloud - File Search",
+                        "final_downloads": [],
+                        "total_servers": 0
+                    }
+
                 soup1 = BeautifulSoup(res1.text, "html.parser")
                 filename = soup1.title.string.strip() if soup1.title else "Movie Download File"
 
-                gen_link = None
+                gen_links: List[str] = []
                 for a in soup1.find_all("a"):
-                    href = a.get("href", "")
-                    if "hubcloud.php" in href or "token=" in href:
-                        gen_link = href
-                        break
+                    raw_h = (a.get("href") or "").strip()
+                    if not raw_h or raw_h.startswith("#"):
+                        continue
+                    abs_h = urllib.parse.urljoin(final_r1_url, raw_h)
+                    hl = abs_h.lower()
+                    t_low = a.get_text(" ", strip=True).lower()
+                    if ("hubcloud.php" in hl or ("token=" in hl and not cls._is_direct_cdn_url(hl)) or "generate direct download" in t_low) and abs_h not in gen_links:
+                        gen_links.append(abs_h)
 
-                raw_downloads = []
-                if gen_link:
-                    if not gen_link.startswith("http"):
-                        gen_link = urllib.parse.urljoin(str(res1.url), gen_link)
-                    gen_headers = {**headers, "Referer": target_url}
-                    res2 = await session.get(gen_link, headers=gen_headers, timeout=DEFAULT_TIMEOUT)
-                    soup2 = BeautifulSoup(res2.text, "html.parser")
-                    for a in soup2.find_all("a"):
-                        href = a.get("href", "")
+                raw_downloads: List[Dict[str, Any]] = []
+                sub_gateways: List[str] = []
+
+                async def _scan_page_anchors(page_soup: BeautifulSoup, page_url: str):
+                    pending_probing: List[Tuple[str, str, str]] = []
+                    for a in page_soup.find_all("a"):
+                        raw_href = (a.get("href") or "").strip()
+                        if not raw_href or raw_href.startswith("#"):
+                            continue
+                        href = urllib.parse.urljoin(page_url, raw_href)
                         text = a.get_text(" ", strip=True)
-                        if not href or not href.startswith("http"):
+                        href_lower = href.lower()
+                        text_lower = text.lower()
+                        if not href.startswith("http") or cls._is_homepage_or_nav_url(href):
                             continue
-                        if any(k in href.lower() for k in ["telegram", "t.me", "report", "#", "snvhost.com", "google.com/search", "tinyurl.com", "/admin"]):
+                        if any(k in href_lower for k in [
+                            "telegram", "t.me", "report", "snvhost.com", "google.com/search",
+                            "tinyurl.com", "bit.ly", "/admin", "/login", "one.one.one.one", "hubcloud.fans"
+                        ]):
+                            continue
+                        if "hubcloud.php" in href_lower or href in gen_links:
                             continue
 
-                        # Handle Pixel HubCloud Google 10Gbps CDN redirect
-                        if "pixel.hubcloud.ist/?id=" in href:
-                            try:
-                                r_pixel = await session.get(href, headers={**headers, "Referer": str(res2.url)}, timeout=10)
-                                if "link=" in str(r_pixel.url):
-                                    g_link = urllib.parse.unquote(str(r_pixel.url).split("link=")[1])
-                                    if g_link.startswith("http"):
-                                        raw_downloads.append({
-                                            "server_name": "Download [Server : 10Gbps High Speed]",
-                                            "server_type": "⚡ Server : 10Gbps High Speed (Google CDN)",
-                                            "download_url": g_link
-                                        })
-                                        continue
-                            except Exception as pe:
-                                print(f"[PIXEL RESOLVE ERROR]: {pe}")
+                        if ("pixel.hubcloud" in href_lower or "10gbps" in text_lower or "pixelserver" in text_lower) and ("id=" in href_lower or "pixel" in href_lower):
+                            pending_probing.append(("pixel", href, text))
+                            continue
 
                         # Handle Pixeldrain /u/ID -> /api/file/ID
-                        if "pixeldrain" in href.lower():
+                        if "pixeldrain" in href_lower:
                             pd_m = re.search(r"pixeldrain\.(?:dev|com)/u/([a-zA-Z0-9_-]+)", href)
                             pd_url = f"https://pixeldrain.com/api/file/{pd_m.group(1)}" if pd_m else href
                             raw_downloads.append({
-                                "server_name": "Download [Pixeldrain Fast Download]",
+                                "server_name": text or "Download [Pixeldrain Fast Download]",
                                 "server_type": "📦 Pixeldrain Fast Download",
                                 "download_url": pd_url
                             })
                             continue
 
-                        # Handle Workers / R2 / Direct CDN streams
-                        if any(k in href.lower() for k in ["workers.dev", "r2.cloudflarestorage.com", "storage.googleapis.com", "r2.dev"]):
-                            stype = "💾 Direct Fast CDN"
+                        # Handle Workers / R2 / Google CDN / Direct CDN streams
+                        if cls._is_direct_cdn_url(href_lower):
                             raw_downloads.append({
                                 "server_name": text or "Download [Direct Fast CDN]",
-                                "server_type": stype,
+                                "server_type": "💾 Direct Fast CDN",
                                 "download_url": href
                             })
-                else:
-                    for a in soup1.find_all("a"):
-                        h = a.get("href", "")
-                        if any(x in h for x in ["r2.cloudflarestorage.com", "storage.googleapis.com", "pixeldrain", "gpdl.", "workers.dev"]):
-                            stype = "💾 Direct Fast CDN"
-                            if "pixeldrain" in h:
-                                stype = "📦 Pixeldrain Fast Download"
-                                pd_m = re.search(r"pixeldrain\.(?:dev|com)/u/([a-zA-Z0-9_-]+)", h)
-                                if pd_m:
-                                    h = f"https://pixeldrain.com/api/file/{pd_m.group(1)}"
-                            raw_downloads.append({
-                                "server_name": a.get_text(strip=True) or stype,
-                                "server_type": stype,
-                                "download_url": h
-                            })
+                            continue
+
+                        # Sub-gateway mirror on HubCloud page (hubdrive, hubcdn, hblinks, another hubcloud, etc.)
+                        if cls.is_intermediate_url(href) and href not in visited and href != page_url:
+                            sub_gateways.append(href)
+                            continue
+
+                        # Catch-all for renamed download server buttons (FSL, ZipDisk, Buzz, Mirror, etc.) via concurrent header redirect check
+                        if any(k in text_lower for k in ["download", "fsl", "server", "zipdisk", "direct", "10gbps", "mirror", "buzz", "instant"]):
+                            pending_probing.append(("catchall", href, text))
+
+                    async def _probe_anchor(kind: str, probe_href: str, probe_text: str):
+                        if kind == "pixel":
+                            try:
+                                r_pixel = await session.get(probe_href, headers={**headers, "Referer": page_url}, timeout=6)
+                                p_url = str(r_pixel.url)
+                                g_link = None
+                                if "link=" in p_url:
+                                    g_link = urllib.parse.unquote(p_url.split("link=", 1)[1].split("&", 1)[0])
+                                elif cls._is_direct_cdn_url(p_url):
+                                    g_link = p_url
+                                else:
+                                    m_g = re.search(r'(https://video-downloads\.googleusercontent\.com/[^\s"\'<>]+|https://[^\s"\'<>]+(?:\.workers\.dev|\.r2\.cloudflarestorage\.com|\.r2\.dev)/[^\s"\'<>]+)', r_pixel.text)
+                                    if m_g:
+                                        g_link = m_g.group(1)
+                                if g_link and g_link.startswith("http") and not cls._is_homepage_or_nav_url(g_link):
+                                    raw_downloads.append({
+                                        "server_name": probe_text or "Download [Server : 10Gbps High Speed]",
+                                        "server_type": "⚡ Server : 10Gbps High Speed (Google CDN)",
+                                        "download_url": g_link
+                                    })
+                            except Exception as pe:
+                                print(f"[PIXEL RESOLVE ERROR]: {pe}")
+                            return
+
+                        try:
+                            r_chk = await session.get(probe_href, headers={**headers, "Referer": page_url}, allow_redirects=True, stream=True, timeout=6)
+                            try:
+                                resolved_u = str(r_chk.url or probe_href)
+                                ctype = (r_chk.headers.get("content-type") or "").lower()
+                                cdisp = (r_chk.headers.get("content-disposition") or "").lower()
+                                if r_chk.status_code < 400 and not cls._is_homepage_or_nav_url(resolved_u) and (
+                                    cls._is_direct_cdn_url(resolved_u)
+                                    or "attachment" in cdisp
+                                    or ("text/html" not in ctype and ctype != "")
+                                ):
+                                    raw_downloads.append({
+                                        "server_name": probe_text or "Download [Direct Mirror]",
+                                        "server_type": "💾 Direct Fast CDN",
+                                        "download_url": resolved_u
+                                    })
+                            finally:
+                                if hasattr(r_chk, "aclose"):
+                                    await r_chk.aclose()
+                                elif hasattr(r_chk, "close"):
+                                    r_chk.close()
+                        except Exception:
+                            pass
+
+                    if pending_probing:
+                        await asyncio.gather(*[_probe_anchor(k, h, t) for k, h, t in pending_probing[:8]], return_exceptions=True)
+
+                # Always inspect soup1 itself first
+                await _scan_page_anchors(soup1, final_r1_url)
+
+                # Also fetch & scan ALL generated download link pages concurrently
+                if gen_links:
+                    gen_headers = {**headers, "Referer": target_url}
+                    gen_responses = await asyncio.gather(
+                        *[session.get(gl, headers=gen_headers, timeout=DEFAULT_TIMEOUT) for gl in gen_links[:5]],
+                        return_exceptions=True
+                    )
+                    for r2 in gen_responses:
+                        if isinstance(r2, Exception):
+                            continue
+                        s2 = BeautifulSoup(r2.text, "html.parser")
+                        await _scan_page_anchors(s2, str(r2.url or target_url))
 
                 # Filter out broken/expired/404 upstream streams (e.g. deleted Pixeldrain files)
-                verified_downloads = []
-                for dl in raw_downloads:
+                async def _check_dl(dl: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     dl_url = dl.get("download_url", "")
-                    if not dl_url:
-                        continue
-                    if "pixeldrain.com" in dl_url:
+                    if not dl_url or cls._is_homepage_or_nav_url(dl_url):
+                        return None
+                    if "pixeldrain.com" in dl_url.lower():
                         try:
                             chk = await session.get(dl_url, timeout=3.5)
                             if chk.status_code in (404, 410):
                                 print(f"[SCRAPER] Upstream Pixeldrain file is dead ({chk.status_code}): {dl_url}")
-                                continue
+                                return None
                         except Exception as p_err:
                             print(f"[SCRAPER] Pixeldrain health check failed: {p_err}")
-                            continue
-                    verified_downloads.append(dl)
+                            return None
+                    return dl
 
-                return {
-                    "source_url": target_url,
-                    "filename": filename,
-                    "final_downloads": verified_downloads,
-                    "total_servers": len(verified_downloads)
-                }
+                checked = await asyncio.gather(*[_check_dl(dl) for dl in raw_downloads])
+                verified_downloads = [dl for dl in checked if dl is not None]
+
+                all_results: List[Dict[str, Any]] = []
+                if verified_downloads:
+                    all_results.append({
+                        "source_url": target_url,
+                        "filename": filename,
+                        "final_downloads": verified_downloads,
+                        "total_servers": len(verified_downloads)
+                    })
+                if sub_gateways:
+                    all_results.extend(await cls._resolve_candidate_urls(sub_gateways, impersonate, visited, _depth))
+                if all_results:
+                    return cls._merge_resolved_results(all_results, target_url, filename)
         except Exception as e:
             print(f"[EXTRACT FINAL DOWNLOADS ERROR]: {e}")
 
-        return {
-            "source_url": target_url,
-            "filename": "",
-            "final_downloads": [],
-            "total_servers": 0
-        }
+        return empty_result
 
     # ─────────────────────────────────────────────────────────────
     # CONNECTIVITY & SOURCE TESTER
