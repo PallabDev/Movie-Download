@@ -23,7 +23,7 @@ import {
     discoverComprehensiveOTTMedia,
     fetchCuratedOTTMedia
 } from "../../common/tmdb/client.js";
-import { cleanSeriesTitleAndSeason } from "../download/downloader.js";
+import { cleanSeriesTitleAndSeason, isDownloadPathOnDisk, deleteDownloadedFile } from "../download/downloader.js";
 import { searchMedia, getDownloadLinks, getMediaFormatDetails, resolveSpecificFormatLink, selectBest720pQuality, sortServersByPriority, parseAvailableMediaFormats, cleanFileSize, testScraperSource } from "../download/api-client.js";
 import { handleChat } from "./chat.js";
 import { parseMediaWithAI, formatMediaJobTitle, formatMediaFileName } from "../ai/cleaner.js";
@@ -1863,9 +1863,17 @@ app.get("/api/downloads", requireMod, async (req: any, res) => {
         const totalResult = await db.select({ count: count() }).from(schema.downloads).where(whereClause);
 
         const items = await db.select().from(schema.downloads).where(whereClause).orderBy(desc(schema.downloads.createdAt)).limit(limit).offset(offset);
+        const enrichedItems = items.map((item) => {
+            const effectivePath = item.downloadPath || downloadQueue.getJobTargetPath(item.requestId) || null;
+            return {
+                ...item,
+                downloadPath: effectivePath,
+                hasTempFile: isDownloadPathOnDisk(effectivePath),
+            };
+        });
 
         res.json({
-            downloads: items,
+            downloads: enrichedItems,
             pagination: { page, limit, total: Number(totalResult[0]?.count || 0), pages: Math.ceil(Number(totalResult[0]?.count || 0) / limit) },
         });
     } catch (err: any) {
@@ -1954,36 +1962,152 @@ app.post("/api/downloads/:id/retry", requireMod, async (req: any, res) => {
     }
 });
 
+function parseDeleteFileFlag(req: any): boolean {
+    const raw = req.query?.deleteFile ?? req.body?.deleteFile;
+    if (typeof raw === "boolean") return raw;
+    if (typeof raw === "string") return raw.toLowerCase() === "true" || raw === "1";
+    return false;
+}
+
+async function deleteDownloadRowsAndFiles(
+    whereCondition: any,
+    deleteFile: boolean,
+    options: { cancelActive?: boolean; directRequestId?: string } = {}
+): Promise<{ deletedEntries: number; deletedFiles: number; fileDeleteErrors: string[] }> {
+    const rows = await db
+        .select({
+            id: schema.downloads.id,
+            requestId: schema.downloads.requestId,
+            status: schema.downloads.status,
+            downloadPath: schema.downloads.downloadPath,
+        })
+        .from(schema.downloads)
+        .where(whereCondition);
+
+    const candidatePaths = new Set<string>();
+    let hasActiveJob = false;
+
+    if (options.directRequestId) {
+        const directPath = downloadQueue.getJobTargetPath(options.directRequestId);
+        if (directPath) candidatePaths.add(directPath);
+    }
+
+    for (const row of rows) {
+        const effectivePath = row.downloadPath || downloadQueue.getJobTargetPath(row.requestId);
+        if (effectivePath) candidatePaths.add(effectivePath);
+        if (row.status === "downloading" || row.status === "clicking" || row.status === "queued") {
+            hasActiveJob = true;
+        }
+        if (options.cancelActive) {
+            downloadQueue.cancelJob(row.requestId, false);
+        }
+    }
+
+    if (options.cancelActive && options.directRequestId) {
+        downloadQueue.cancelJob(options.directRequestId, false);
+    }
+
+    if (deleteFile && hasActiveJob) {
+        await new Promise((r) => setTimeout(r, 150));
+    }
+
+    let deletedFiles = 0;
+    const fileDeleteErrors: string[] = [];
+    if (deleteFile) {
+        for (const candidatePath of candidatePaths) {
+            const result = deleteDownloadedFile(candidatePath);
+            deletedFiles += result.deletedPaths.length;
+            if (result.error) {
+                fileDeleteErrors.push(result.error);
+            }
+        }
+    }
+
+    const updateFields: Record<string, any> = {
+        status: "deleted",
+        updatedAt: new Date(),
+    };
+    if (deleteFile) {
+        updateFields.downloadPath = null;
+        updateFields.progress = 0;
+        updateFields.speed = null;
+        updateFields.eta = null;
+    }
+
+    await db.update(schema.downloads).set(updateFields).where(whereCondition);
+
+    return {
+        deletedEntries: rows.length,
+        deletedFiles,
+        fileDeleteErrors,
+    };
+}
+
 app.delete("/api/downloads/:id", requireMod, async (req: any, res) => {
     try {
         const { id } = req.params;
-        downloadQueue.cancelJob(id);
-        await db.update(schema.downloads).set({ status: "deleted", updatedAt: new Date() }).where(
-            or(eq(schema.downloads.requestId, id), ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))]))
+        const deleteFile = parseDeleteFileFlag(req);
+        const whereCondition = or(
+            eq(schema.downloads.requestId, id),
+            ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))])
         );
-        res.json({ success: true, message: "Download cancelled and removed" });
+
+        const result = await deleteDownloadRowsAndFiles(whereCondition, deleteFile, {
+            cancelActive: true,
+            directRequestId: id,
+        });
+
+        res.json({
+            success: true,
+            deletedEntries: result.deletedEntries,
+            deletedFiles: result.deletedFiles,
+            message: deleteFile
+                ? result.deletedFiles > 0
+                    ? "Download removed and temp file deleted"
+                    : "Download removed (no temp file found on disk)"
+                : "Download removed from list",
+        });
     } catch (err: any) {
         console.error("[CANCEL] Error:", err.message);
         res.status(500).json({ success: false, error: err.message });
     }
 });
 
-app.delete("/api/downloads/clear/failed", requireMod, async (_req: any, res) => {
+app.delete("/api/downloads/clear/failed", requireMod, async (req: any, res) => {
     try {
+        const deleteFile = parseDeleteFileFlag(req);
         downloadQueue.clearFailed();
-        await db.update(schema.downloads).set({ status: "deleted", updatedAt: new Date() }).where(eq(schema.downloads.status, "failed"));
-        res.json({ success: true, message: "Failed downloads cleared" });
+        const result = await deleteDownloadRowsAndFiles(eq(schema.downloads.status, "failed"), deleteFile);
+        res.json({
+            success: true,
+            deletedEntries: result.deletedEntries,
+            deletedFiles: result.deletedFiles,
+            message: deleteFile
+                ? `Failed downloads cleared and ${result.deletedFiles} temp file(s) deleted`
+                : "Failed downloads cleared from list",
+        });
     } catch (err: any) {
         console.error("[CLEAR_FAILED] Error:", err.message);
         res.status(500).json({ success: false, error: err.message });
     }
 });
 
-app.delete("/api/downloads/clear/all", requireMod, async (_req: any, res) => {
+app.delete("/api/downloads/clear/all", requireMod, async (req: any, res) => {
     try {
+        const deleteFile = parseDeleteFileFlag(req);
         downloadQueue.clearFailed();
-        await db.update(schema.downloads).set({ status: "deleted", updatedAt: new Date() }).where(sql`${schema.downloads.status} IN ('completed', 'failed', 'cancelled', 'paused')`);
-        res.json({ success: true, message: "Download history cleared" });
+        const result = await deleteDownloadRowsAndFiles(
+            sql`${schema.downloads.status} IN ('completed', 'failed', 'cancelled', 'paused')`,
+            deleteFile
+        );
+        res.json({
+            success: true,
+            deletedEntries: result.deletedEntries,
+            deletedFiles: result.deletedFiles,
+            message: deleteFile
+                ? `Download history cleared and ${result.deletedFiles} temp file(s) deleted`
+                : "Download history cleared from list",
+        });
     } catch (err: any) {
         console.error("[CLEAR_ALL] Error:", err.message);
         res.status(500).json({ success: false, error: err.message });

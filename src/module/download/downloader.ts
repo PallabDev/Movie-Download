@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, statSync, readdirSync, createWriteStream } from "node:fs";
-import { resolve, join, extname, basename, dirname } from "node:path";
+import { existsSync, mkdirSync, statSync, readdirSync, createWriteStream, unlinkSync, rmdirSync } from "node:fs";
+import { resolve, join, extname, basename, dirname, sep } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getHarness } from "../../../command/harness.js";
@@ -195,6 +195,106 @@ export function getBatchPackPath(
     const folder = join(DOWNLOAD_ROOT, "shows", cleanTitle);
     ensureDir(folder);
     return join(folder, `${cleanTitle} - Season ${String(cleanSeason).padStart(2, "0")} (Full Season)${ext}`);
+}
+
+function resolvePathInsideDownloadRoot(filePath?: string | null): string | null {
+    if (!filePath || typeof filePath !== "string") return null;
+    const trimmed = filePath.trim();
+    if (!trimmed) return null;
+
+    const resolved = resolve(DOWNLOAD_ROOT, trimmed);
+    const rootPrefix = DOWNLOAD_ROOT.endsWith(sep) ? DOWNLOAD_ROOT : DOWNLOAD_ROOT + sep;
+    if (resolved === DOWNLOAD_ROOT || !resolved.startsWith(rootPrefix)) {
+        return null;
+    }
+    return resolved;
+}
+
+function getTempFileCandidates(resolvedPath: string): string[] {
+    return [resolvedPath, `${resolvedPath}.part`, `${resolvedPath}.tmp`];
+}
+
+/**
+ * Checks whether the downloaded or partial temp file (including .part/.tmp) exists inside DOWNLOAD_ROOT.
+ */
+export function isDownloadPathOnDisk(filePath?: string | null): boolean {
+    const resolved = resolvePathInsideDownloadRoot(filePath);
+    if (!resolved) return false;
+
+    for (const candidate of getTempFileCandidates(resolved)) {
+        try {
+            if (existsSync(candidate) && statSync(candidate).isFile()) {
+                return true;
+            }
+        } catch {
+            // Ignore transient stat failures
+        }
+    }
+    return false;
+}
+
+/**
+ * Safely unlinks a downloaded/partial file inside DOWNLOAD_ROOT (and .part/.tmp variants)
+ * and prunes empty movie/show subdirectories without removing DOWNLOAD_ROOT, movies/, or shows/.
+ */
+export function deleteDownloadedFile(filePath?: string | null): {
+    deleted: boolean;
+    deletedPaths: string[];
+    error?: string;
+} {
+    const resolved = resolvePathInsideDownloadRoot(filePath);
+    if (!resolved) {
+        return {
+            deleted: false,
+            deletedPaths: [],
+            error: filePath ? "Path is outside DOWNLOAD_ROOT" : undefined,
+        };
+    }
+
+    const moviesRoot = join(DOWNLOAD_ROOT, "movies");
+    const showsRoot = join(DOWNLOAD_ROOT, "shows");
+    if (resolved === moviesRoot || resolved === showsRoot) {
+        return { deleted: false, deletedPaths: [], error: "Cannot delete protected download root folder" };
+    }
+
+    const deletedPaths: string[] = [];
+    const errors: string[] = [];
+
+    for (const candidate of getTempFileCandidates(resolved)) {
+        try {
+            if (existsSync(candidate) && statSync(candidate).isFile()) {
+                unlinkSync(candidate);
+                deletedPaths.push(candidate);
+            }
+        } catch (err: any) {
+            errors.push(`${candidate}: ${err?.message || String(err)}`);
+        }
+    }
+
+    const rootPrefix = DOWNLOAD_ROOT.endsWith(sep) ? DOWNLOAD_ROOT : DOWNLOAD_ROOT + sep;
+    let currentDir = dirname(resolved);
+    while (
+        currentDir !== DOWNLOAD_ROOT &&
+        currentDir !== moviesRoot &&
+        currentDir !== showsRoot &&
+        currentDir.startsWith(rootPrefix)
+    ) {
+        try {
+            if (!existsSync(currentDir)) break;
+            const entries = readdirSync(currentDir);
+            if (entries.length > 0) break;
+            rmdirSync(currentDir);
+            currentDir = dirname(currentDir);
+        } catch {
+            break;
+        }
+    }
+
+    return {
+        deleted: deletedPaths.length > 0,
+        deletedPaths,
+        error: errors.length > 0 ? errors.join("; ") : undefined,
+    };
 }
 
 export function getExistingDownloads(): { movies: string[]; shows: string[] } {

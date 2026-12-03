@@ -57,6 +57,7 @@ export interface Job {
 }
 
 const activeJobSignals = new Map<string, { paused: boolean; cancelled: boolean; abortController?: AbortController }>();
+const activeJobTargetPaths = new Map<string, string>();
 
 class MemoryQueue {
     private jobs: Map<string, Job> = new Map();
@@ -145,7 +146,11 @@ class MemoryQueue {
         return false;
     }
 
-    cancelJob(requestId: string): boolean {
+    getJobTargetPath(requestId: string): string | undefined {
+        return activeJobTargetPaths.get(requestId);
+    }
+
+    cancelJob(requestId: string, markCancelledInDb = true): boolean {
         const job = Array.from(this.jobs.values()).find(j => j.data.requestId === requestId);
         const signal = activeJobSignals.get(requestId) || { paused: false, cancelled: false };
         signal.cancelled = true;
@@ -157,7 +162,9 @@ class MemoryQueue {
             job.status = "cancelled";
             this.jobs.delete(job.id);
         }
-        updateDB(requestId, { status: "cancelled" }).catch(() => {});
+        if (markCancelledInDb) {
+            updateDB(requestId, { status: "cancelled" }).catch(() => {});
+        }
         console.log(`[QUEUE] Job cancelled: "${job?.data.title || requestId}"`);
         return true;
     }
@@ -387,6 +394,12 @@ export function createDownloadWorker() {
             console.log(`[WORKER] Downloading to destination: ${targetPath}`);
 
             const signalInfo = activeJobSignals.get(data.requestId) || { paused: false, cancelled: false };
+            if (signalInfo.cancelled || signalInfo.paused) {
+                console.log(`[WORKER] Job ${signalInfo.paused ? "paused" : "cancelled"} before streaming: "${data.title}"`);
+                return;
+            }
+            activeJobTargetPaths.set(data.requestId, targetPath);
+            await updateDB(data.requestId, { downloadPath: targetPath });
             const abortController = signalInfo.abortController || new AbortController();
             signalInfo.abortController = abortController;
             activeJobSignals.set(data.requestId, signalInfo);
@@ -424,12 +437,18 @@ export function createDownloadWorker() {
                 abortController.signal
             );
 
+            activeJobTargetPaths.delete(data.requestId);
             if (!dlResult.success) {
                 if (signalInfo.paused || signalInfo.cancelled) {
                     console.log(`[WORKER] Job ${signalInfo.paused ? "paused" : "cancelled"}: "${data.title}"`);
                     return;
                 }
                 throw new Error(dlResult.error || "Streaming download failed");
+            }
+
+            if (signalInfo.cancelled || signalInfo.paused) {
+                console.log(`[WORKER] Job ${signalInfo.paused ? "paused" : "cancelled"} after streaming: "${data.title}"`);
+                return;
             }
 
             // Mark completed in database

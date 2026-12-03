@@ -174,7 +174,8 @@ function showConfirmModal({
     message = 'Are you sure you want to proceed?',
     confirmText = 'Confirm',
     cancelText = 'Cancel',
-    type = 'danger'
+    type = 'danger',
+    actions = null
 } = {}) {
     return new Promise((resolve) => {
         const existing = document.getElementById('appConfirmModal');
@@ -185,6 +186,11 @@ function showConfirmModal({
             : type === 'warning'
             ? `<svg class="tabler-icon" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M5 19h14a2 2 0 0 0 1.84 -2.75l-7.1 -12.25a2 2 0 0 0 -3.5 0l-7.1 12.25a2 2 0 0 0 1.75 2.75"/></svg>`
             : `<svg class="tabler-icon" style="width:22px;height:22px;" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12.01" y2="8"/><polyline points="11 12 12 12 12 16 13 16"/></svg>`;
+
+        const hasCustomActions = Array.isArray(actions) && actions.length > 0;
+        const buttonsHtml = hasCustomActions
+            ? actions.map((action, idx) => `<button type="button" class="${escapeHtml(action.className || 'btn-modal-cancel')}" data-modal-action="${idx}">${escapeHtml(action.label)}</button>`).join('')
+            : `${cancelText ? `<button type="button" class="btn-modal-cancel" id="btnModalCancel">${escapeHtml(cancelText)}</button>` : ''}<button type="button" class="btn-modal-confirm ${type === 'danger' ? 'danger' : 'primary'}" id="btnModalConfirm">${escapeHtml(confirmText)}</button>`;
 
         const backdrop = document.createElement('div');
         backdrop.id = 'appConfirmModal';
@@ -197,8 +203,7 @@ function showConfirmModal({
                 <div class="modal-title">${escapeHtml(title)}</div>
                 <div class="modal-message">${escapeHtml(message)}</div>
                 <div class="modal-actions">
-                    ${cancelText ? `<button type="button" class="btn-modal-cancel" id="btnModalCancel">${escapeHtml(cancelText)}</button>` : ''}
-                    <button type="button" class="btn-modal-confirm ${type === 'danger' ? 'danger' : 'primary'}" id="btnModalConfirm">${escapeHtml(confirmText)}</button>
+                    ${buttonsHtml}
                 </div>
             </div>
         `;
@@ -206,9 +211,18 @@ function showConfirmModal({
 
         requestAnimationFrame(() => {
             backdrop.classList.add('active');
-            document.getElementById('btnModalConfirm')?.focus();
+            if (hasCustomActions) {
+                const focusIdx = actions.findIndex((a) => a.focus);
+                const focusBtn = focusIdx >= 0
+                    ? backdrop.querySelector(`[data-modal-action="${focusIdx}"]`)
+                    : backdrop.querySelector('[data-modal-action]');
+                focusBtn?.focus();
+            } else {
+                document.getElementById('btnModalConfirm')?.focus();
+            }
         });
 
+        const dismissValue = hasCustomActions ? 'cancel' : false;
         const cleanup = (result) => {
             backdrop.classList.remove('active');
             window.removeEventListener('keydown', handleKey);
@@ -219,16 +233,41 @@ function showConfirmModal({
         const handleKey = (e) => {
             if (e.key === 'Escape') {
                 e.preventDefault();
-                cleanup(false);
+                cleanup(dismissValue);
             }
         };
         window.addEventListener('keydown', handleKey);
 
-        document.getElementById('btnModalCancel')?.addEventListener('click', () => cleanup(false));
-        document.getElementById('btnModalConfirm')?.addEventListener('click', () => cleanup(true));
+        if (hasCustomActions) {
+            actions.forEach((action, idx) => {
+                backdrop.querySelector(`[data-modal-action="${idx}"]`)?.addEventListener('click', () => cleanup(action.value));
+            });
+        } else {
+            document.getElementById('btnModalCancel')?.addEventListener('click', () => cleanup(false));
+            document.getElementById('btnModalConfirm')?.addEventListener('click', () => cleanup(true));
+        }
+
         backdrop.addEventListener('click', (e) => {
-            if (e.target === backdrop) cleanup(false);
+            if (e.target === backdrop) cleanup(dismissValue);
         });
+    });
+}
+
+async function promptDeleteWithFileOption({
+    title = 'Remove Download',
+    message = 'Choose whether to delete any temp file from disk or only remove the entry from the list.',
+    listOnlyLabel = 'Remove from List Only',
+    deleteFileLabel = 'Delete File & Remove'
+} = {}) {
+    return showConfirmModal({
+        title,
+        message,
+        type: 'danger',
+        actions: [
+            { label: 'Cancel', className: 'btn-modal-cancel', value: 'cancel' },
+            { label: listOnlyLabel, className: 'btn-modal-secondary', value: 'list-only' },
+            { label: deleteFileLabel, className: 'btn-modal-confirm danger', value: 'delete-file', focus: true }
+        ]
     });
 }
 
@@ -1870,6 +1909,8 @@ async function triggerStudioBulkSeasonDownload(season) {
 // ==========================================================================
 // DOWNLOAD STATION & CONTROLS
 // ==========================================================================
+const downloadHistoryItemsMap = new Map();
+
 async function loadDownloadHistory(page = 1) {
     const tableBody = document.getElementById('downloadHistoryTableBody');
     if (!tableBody) return;
@@ -1880,6 +1921,7 @@ async function loadDownloadHistory(page = 1) {
         });
         const data = await res.json();
         fetchQueueStats();
+        downloadHistoryItemsMap.clear();
 
         if (!data.downloads || data.downloads.length === 0) {
             tableBody.innerHTML = `
@@ -1940,6 +1982,7 @@ function formatDownloadDisplayTitle(title, type) {
 }
 
         tableBody.innerHTML = data.downloads.map(item => {
+            downloadHistoryItemsMap.set(item.requestId, item);
             const isDownloading = item.status === 'downloading' || item.status === 'clicking';
             const isPaused = item.status === 'paused';
             const isFailed = item.status === 'failed';
@@ -2049,16 +2092,29 @@ async function retryDownload(requestId) {
 
 async function cancelDownload(requestId) {
     if (!requestId) return;
-    const confirmed = await showConfirmModal({
-        title: 'Remove Download Entry',
-        message: 'Are you sure you want to remove this download entry from the list?',
-        confirmText: 'Remove Entry',
-        type: 'danger'
+    const item = downloadHistoryItemsMap.get(requestId);
+    const displayTitle = item ? formatDownloadDisplayTitle(item.title, item.type) : 'this download';
+    const message = item?.hasTempFile
+        ? `"${displayTitle}" has a downloaded or partial file in temp storage. Delete the file from disk to re-download from scratch, or only remove this entry from the list.`
+        : `Do you want to remove "${displayTitle}" from the list only, or also delete any temporary/partial file from temp storage so you can re-download from scratch?`;
+
+    const choice = await promptDeleteWithFileOption({
+        title: 'Delete Download',
+        message,
+        listOnlyLabel: 'Remove from List Only',
+        deleteFileLabel: 'Delete File & Remove'
     });
-    if (!confirmed) return;
-    const data = await safeApiFetch(`/api/downloads/${requestId}`, { method: 'DELETE' });
+    if (!choice || choice === 'cancel') return;
+
+    const deleteFile = choice === 'delete-file';
+    const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}?deleteFile=${deleteFile}`, {
+        method: 'DELETE'
+    });
     if (data.success) {
-        showToast('Download removed', 'info');
+        state.activeDownloads.delete(requestId);
+        renderActiveDownloads();
+        updateDownloadBadge();
+        showToast(data.message || (deleteFile ? 'Download removed and temp file deleted' : 'Download removed from list'), 'info');
         loadDownloadHistory();
     } else {
         showToast(data.error || 'Failed to remove download', 'error');
@@ -2066,16 +2122,20 @@ async function cancelDownload(requestId) {
 }
 
 async function clearFailedDownloads() {
-    const confirmed = await showConfirmModal({
+    const choice = await promptDeleteWithFileOption({
         title: 'Clear Failed Downloads',
-        message: 'Are you sure you want to remove all failed download records?',
-        confirmText: 'Clear Failed',
-        type: 'warning'
+        message: 'Do you want to remove failed download entries from the list only, or also delete their partial/temp files from disk?',
+        listOnlyLabel: 'Remove from List Only',
+        deleteFileLabel: 'Delete Files & Clear'
     });
-    if (!confirmed) return;
-    const data = await safeApiFetch('/api/downloads/clear/failed', { method: 'DELETE' });
+    if (!choice || choice === 'cancel') return;
+
+    const deleteFile = choice === 'delete-file';
+    const data = await safeApiFetch(`/api/downloads/clear/failed?deleteFile=${deleteFile}`, {
+        method: 'DELETE'
+    });
     if (data.success) {
-        showToast('Cleared failed downloads', 'info');
+        showToast(data.message || 'Cleared failed downloads', 'info');
         loadDownloadHistory();
     } else {
         showToast(data.error || 'Failed to clear failed downloads', 'error');
@@ -2083,16 +2143,20 @@ async function clearFailedDownloads() {
 }
 
 async function clearAllDownloads() {
-    const confirmed = await showConfirmModal({
+    const choice = await promptDeleteWithFileOption({
         title: 'Clear Download History',
-        message: 'This will remove all completed, failed, and cancelled downloads from your history. Active downloads will not be affected.',
-        confirmText: 'Clear All',
-        type: 'danger'
+        message: 'This clears completed, failed, cancelled, and paused downloads (active downloads are not affected). Delete files from temp storage as well, or only clear the list?',
+        listOnlyLabel: 'Clear List Only',
+        deleteFileLabel: 'Delete Files & Clear'
     });
-    if (!confirmed) return;
-    const data = await safeApiFetch('/api/downloads/clear/all', { method: 'DELETE' });
+    if (!choice || choice === 'cancel') return;
+
+    const deleteFile = choice === 'delete-file';
+    const data = await safeApiFetch(`/api/downloads/clear/all?deleteFile=${deleteFile}`, {
+        method: 'DELETE'
+    });
     if (data.success) {
-        showToast('Cleared download history', 'info');
+        showToast(data.message || 'Cleared download history', 'info');
         loadDownloadHistory();
     } else {
         showToast(data.error || 'Failed to clear download history', 'error');
