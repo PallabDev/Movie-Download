@@ -2728,6 +2728,25 @@ let cachedJellyfinMedia = {
 let currentJellyfinFilter = 'all'; // 'all' | 'movies' | 'series'
 let jfSearchDebounceTimer = null;
 
+function updateJellyfinConnectionPill(connected, errorMsg) {
+    const dot = document.getElementById('jfSyncStatusDot');
+    const text = document.getElementById('jfSyncStatusText');
+    const pill = document.getElementById('jfSyncStatusPill');
+    if (!dot || !text) return;
+
+    if (connected) {
+        dot.className = 'status-dot online';
+        text.textContent = 'Synchronized';
+        text.style.color = 'var(--accent-emerald)';
+        if (pill) pill.title = 'Connected to Jellyfin';
+    } else {
+        dot.className = 'status-dot offline';
+        text.textContent = 'Sync Error';
+        text.style.color = 'var(--accent-rose)';
+        if (pill) pill.title = errorMsg || 'Unable to connect to Jellyfin';
+    }
+}
+
 async function loadJellyfinStats() {
     try {
         const res = await fetch('/api/jellyfin/stats', { credentials: 'include' });
@@ -2751,7 +2770,15 @@ async function loadJellyfinStats() {
         if (tabAll) tabAll.textContent = totalCount;
         if (tabMovies) tabMovies.textContent = moviesCount;
         if (tabSeries) tabSeries.textContent = seriesCount;
-    } catch {}
+
+        if (data.connected === false || data.error) {
+            updateJellyfinConnectionPill(false, data.error);
+        } else if (data.connected === true) {
+            updateJellyfinConnectionPill(true);
+        }
+    } catch (err) {
+        updateJellyfinConnectionPill(false, err?.message || 'Stats request failed');
+    }
 }
 
 function setJellyfinFilter(filter) {
@@ -2840,13 +2867,24 @@ async function loadJellyfinLibrary(force = false) {
     }
 
     try {
+        const safeJson = async (url) => {
+            try {
+                const r = await fetch(url, { credentials: 'include' });
+                return await r.json();
+            } catch (e) {
+                return { items: [], connected: false, error: e?.message || 'Request failed' };
+            }
+        };
+
         const [moviesRes, seriesRes] = await Promise.all([
-            fetch('/api/jellyfin/movies', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] })),
-            fetch('/api/jellyfin/series', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] }))
+            safeJson('/api/jellyfin/movies'),
+            safeJson('/api/jellyfin/series')
         ]);
 
         const movies = (moviesRes.items || []).map(m => ({ ...m, Type: m.Type || 'Movie' }));
         const series = (seriesRes.items || []).map(s => ({ ...s, Type: s.Type || 'Series' }));
+        const connectionError = moviesRes.error || seriesRes.error;
+        const isConnected = moviesRes.connected !== false && seriesRes.connected !== false && !connectionError;
 
         cachedJellyfinMedia.movies = movies;
         cachedJellyfinMedia.series = series;
@@ -2866,6 +2904,19 @@ async function loadJellyfinLibrary(force = false) {
         if (totalEl) totalEl.textContent = cachedJellyfinMedia.all.length;
         if (moviesEl) moviesEl.textContent = movies.length;
         if (seriesEl) seriesEl.textContent = series.length;
+
+        updateJellyfinConnectionPill(isConnected, connectionError);
+
+        if (!isConnected && cachedJellyfinMedia.all.length === 0) {
+            grid.innerHTML = `
+                <div style="text-align: center; color: var(--text-muted); padding: 48px 20px; width: 100%; grid-column: 1 / -1;">
+                    <div style="font-size: 15px; font-weight: 600; color: var(--accent-rose); margin-bottom: 6px;">Jellyfin Connection Failed</div>
+                    <div style="font-size: 12.5px; color: var(--text-secondary); max-width: 460px; margin: 0 auto 14px;">${escapeHtml(connectionError || 'Unable to fetch items from Jellyfin server.')}</div>
+                    <button class="btn-header" onclick="loadJellyfinLibrary(true)">Retry</button>
+                </div>
+            `;
+            return;
+        }
 
         // Render current filter view
         let currentList = cachedJellyfinMedia.all;
@@ -4387,7 +4438,7 @@ function generateReleaseCardsHtml(items) {
                         ${isExists ? `<span class="badge-jellyfin-in" title="Already available in your Jellyfin Library"><svg class="tabler-icon" style="width:11px;height:11px;stroke-width:3;display:inline-block;vertical-align:middle;margin-right:2px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>In Library</span>` : ''}
                     </div>
                     <div style="position:absolute; bottom:8px; left:8px; display:flex; gap:5px; z-index:3;">
-                        <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? 'TV Series' : 'Movie'}</span>
+                        <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? (item.latestSeason && item.latestSeason > 1 ? `TV Series · S${String(item.latestSeason).padStart(2, '0')}` : 'TV Series') : 'Movie'}</span>
                         <span class="card-industry-tag" style="position:static;">${escapeHtml(item.industry || 'Cinema')}</span>
                     </div>
                 </div>
@@ -5491,7 +5542,7 @@ function renderMediaCard(item) {
                     ${isExists ? `<span class="badge-jellyfin-in" title="Already available in your Jellyfin Library"><svg class="tabler-icon" style="width:11px;height:11px;stroke-width:3;display:inline-block;vertical-align:middle;margin-right:2px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>In Library</span>` : ''}
                 </div>
                 <div style="position:absolute; bottom:8px; left:8px; display:flex; gap:5px; z-index:3;">
-                    <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? 'TV Series' : 'Movie'}</span>
+                    <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? (item.latestSeason && item.latestSeason > 1 ? `TV Series · S${String(item.latestSeason).padStart(2, '0')}` : 'TV Series') : 'Movie'}</span>
                     <span class="card-industry-tag" style="position:static;">${escapeHtml(item.industry || 'Cinema')}</span>
                 </div>
             </div>

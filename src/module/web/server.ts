@@ -4,7 +4,7 @@ import { env } from "../../common/utils/env.js";
 import { db, schema } from "../../common/db/index.js";
 import { eq, or, and, desc, like, ilike, sql, count } from "drizzle-orm";
 import { register, login, extractUser, extractUserAsync, tryRefreshToken, getAllUsers, updateUser, deleteUser, type UserRole } from "../../common/auth/auth.js";
-import { checkMovieExists, checkSeriesExists, getLibraryStats, getAllMovies, getAllSeries, checkMediaExists, getSeriesEpisodes } from "../../common/jellyfin/client.js";
+import { checkMovieExists, checkSeriesExists, getLibraryStats, getAllMovies, getAllSeries, checkMediaExists, getSeriesEpisodes, getJellyfinDiagnostics } from "../../common/jellyfin/client.js";
 import { downloadQueue, secureBotFileToSavedMessages } from "../queue/queue.js";
 import { getHarness } from "../../../command/harness.js";
 import { broadcastNewDownload } from "./ws.js";
@@ -499,7 +499,9 @@ async function getCachedJellyfinMedia() {
                 tmdbId: item.ProviderIds?.Tmdb ? Number(item.ProviderIds.Tmdb) : undefined,
             }))
         };
-        lastJellyfinFetch = now;
+        if (getJellyfinDiagnostics().connected) {
+            lastJellyfinFetch = now;
+        }
     } catch {
         cachedJellyfinMedia = cachedJellyfinMedia || { movies: [], series: [] };
     }
@@ -642,7 +644,20 @@ app.get("/api/new-releases", requireMod, async (req: any, res) => {
                         popularity: it.popularity,
                         providers: it.providers,
                         jellyfinExists: it.jellyfinExists || false,
-                    }).onConflictDoNothing();
+                    }).onConflictDoUpdate({
+                        target: [schema.ottReleases.tmdbId, schema.ottReleases.mediaType],
+                        set: {
+                            releaseDate: it.releaseDate,
+                            ottReleaseDate: it.ottReleaseDate || it.releaseDate,
+                            year: it.year,
+                            rating: it.rating,
+                            voteCount: it.voteCount,
+                            popularity: it.popularity,
+                            providers: it.providers,
+                            jellyfinExists: it.jellyfinExists || false,
+                            updatedAt: new Date(),
+                        },
+                    });
                 } catch {}
             }
         })().catch(() => {});
@@ -2492,54 +2507,82 @@ app.delete("/api/requested-media/:id", requireMod, async (req: any, res) => {
 
 app.get("/api/jellyfin/stats", requireAuth, async (_req, res) => {
     const stats = await getLibraryStats();
-    res.json(stats);
+    const diag = getJellyfinDiagnostics();
+    res.json({
+        ...stats,
+        configured: diag.configured,
+        connected: diag.connected,
+        error: diag.error || null,
+    });
 });
 
 app.get("/api/jellyfin/movies", requireAuth, async (_req, res) => {
     try {
         const items = await getAllMovies();
-        res.json({ items: items || [] });
+        const diag = getJellyfinDiagnostics();
+        res.status(diag.connected ? 200 : 502).json({
+            items: items || [],
+            configured: diag.configured,
+            connected: diag.connected,
+            error: diag.error || null,
+        });
     } catch (err: any) {
-        res.status(500).json({ error: err.message, items: [] });
+        res.status(500).json({ error: err.message, items: [], connected: false });
     }
 });
 
 app.get("/api/jellyfin/series", requireAuth, async (_req, res) => {
     try {
         const items = await getAllSeries();
-        res.json({ items: items || [] });
+        const diag = getJellyfinDiagnostics();
+        res.status(diag.connected ? 200 : 502).json({
+            items: items || [],
+            configured: diag.configured,
+            connected: diag.connected,
+            error: diag.error || null,
+        });
     } catch (err: any) {
-        res.status(500).json({ error: err.message, items: [] });
+        res.status(500).json({ error: err.message, items: [], connected: false });
     }
 });
 
 app.get("/api/jellyfin/shows", requireAuth, async (_req, res) => {
     try {
         const items = await getAllSeries();
-        res.json({ items: items || [] });
+        const diag = getJellyfinDiagnostics();
+        res.status(diag.connected ? 200 : 502).json({
+            items: items || [],
+            configured: diag.configured,
+            connected: diag.connected,
+            error: diag.error || null,
+        });
     } catch (err: any) {
-        res.status(500).json({ error: err.message, items: [] });
+        res.status(500).json({ error: err.message, items: [], connected: false });
     }
 });
 
 app.get("/api/jellyfin/all", requireAuth, async (_req, res) => {
     try {
         const [movies, series] = await Promise.all([getAllMovies(), getAllSeries()]);
-        res.json({
+        const diag = getJellyfinDiagnostics();
+        res.status(diag.connected ? 200 : 502).json({
             movies: movies || [],
             series: series || [],
-            total: (movies?.length || 0) + (series?.length || 0)
+            total: (movies?.length || 0) + (series?.length || 0),
+            configured: diag.configured,
+            connected: diag.connected,
+            error: diag.error || null,
         });
     } catch (err: any) {
-        res.status(500).json({ error: err.message, movies: [], series: [], total: 0 });
+        res.status(500).json({ error: err.message, movies: [], series: [], total: 0, connected: false });
     }
 });
 
 app.get("/api/jellyfin/image/:id", async (req, res) => {
     try {
         const { id } = req.params;
-        const jellyfinUrl = process.env.JELLYFIN_URL || "";
-        const jellyfinToken = process.env.JELLYFIN_TOKEN || "";
+        const jellyfinUrl = (env.JELLYFIN_URL || process.env.JELLYFIN_URL || "").trim().replace(/\/+$/, "");
+        const jellyfinToken = (env.JELLYFIN_TOKEN || process.env.JELLYFIN_TOKEN || "").trim();
         if (!jellyfinUrl || !jellyfinToken) {
             return res.status(404).send("Jellyfin not configured");
         }
@@ -3810,9 +3853,9 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 <span class="jf-stat-val tabular-nums" id="jfSeriesCount">--</span>
                                 <span class="jf-stat-lbl">TV Shows</span>
                             </div>
-                            <div class="jf-stat-pill sync">
-                                <span class="status-dot online"></span>
-                                <span class="jf-stat-lbl" style="color: var(--accent-emerald);">Synchronized</span>
+                            <div class="jf-stat-pill sync" id="jfSyncStatusPill">
+                                <span class="status-dot online" id="jfSyncStatusDot"></span>
+                                <span class="jf-stat-lbl" id="jfSyncStatusText" style="color: var(--accent-emerald);">Synchronized</span>
                             </div>
                         </div>
                     </div>

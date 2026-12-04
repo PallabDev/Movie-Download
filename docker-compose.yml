@@ -58,6 +58,8 @@ services:
       - INNGEST_EVENT_KEY=
       - INNGEST_SIGNING_KEY=
       - MEDIA_MANAGER_URL=http://media-manager:5687
+      - JELLYFIN_URL=https://movie.pallabdev.in
+      - JELLYFIN_TOKEN=189f5fd29ce94983865e003694a1ac1a
     volumes:
       - ./download:/app/download
       - bot-session:/app/bot-session

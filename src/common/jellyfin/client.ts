@@ -1,8 +1,28 @@
 import { cleanMediaTitle } from "../tmdb/client.js";
 import { env } from "../utils/env.js";
 
-const JELLYFIN_URL = env.JELLYFIN_URL || process.env.JELLYFIN_URL || "";
-const JELLYFIN_TOKEN = env.JELLYFIN_TOKEN || process.env.JELLYFIN_TOKEN || "";
+const JELLYFIN_URL = (env.JELLYFIN_URL || process.env.JELLYFIN_URL || "").trim().replace(/\/+$/, "");
+const JELLYFIN_TOKEN = (env.JELLYFIN_TOKEN || process.env.JELLYFIN_TOKEN || "").trim();
+
+export interface JellyfinDiagnostics {
+    configured: boolean;
+    connected: boolean;
+    statusCode?: number;
+    error?: string;
+    url?: string;
+    checkedAt?: number;
+}
+
+let lastJellyfinDiag: JellyfinDiagnostics = {
+    configured: Boolean(JELLYFIN_URL && JELLYFIN_TOKEN),
+    connected: false,
+    error: !JELLYFIN_URL || !JELLYFIN_TOKEN ? "Jellyfin URL or API token is not configured" : undefined,
+    url: JELLYFIN_URL || undefined,
+};
+
+export function getJellyfinDiagnostics(): JellyfinDiagnostics {
+    return { ...lastJellyfinDiag };
+}
 
 export interface JellyfinItem {
     Id: string;
@@ -32,6 +52,13 @@ interface JellyfinSearchResult {
 async function jellyfinFetch(path: string, params?: Record<string, string>): Promise<any> {
     if (!JELLYFIN_URL || !JELLYFIN_TOKEN) {
         console.log("[JELLYFIN] Not configured, skipping");
+        lastJellyfinDiag = {
+            configured: false,
+            connected: false,
+            error: "Jellyfin URL or API token is not configured",
+            url: JELLYFIN_URL || undefined,
+            checkedAt: Date.now(),
+        };
         return null;
     }
 
@@ -42,20 +69,55 @@ async function jellyfinFetch(path: string, params?: Record<string, string>): Pro
         }
     }
 
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 10000);
+
     try {
         const res = await fetch(url.toString(), {
             headers: { Authorization: `MediaBrowser Token="${JELLYFIN_TOKEN}"` },
+            signal: controller.signal,
         });
 
         if (!res.ok) {
-            console.error(`[JELLYFIN] Request failed: ${res.status}`);
+            const msg = res.status === 401
+                ? "Jellyfin rejected the API token (401 Unauthorized)"
+                : `Jellyfin request failed with HTTP ${res.status}`;
+            console.error(`[JELLYFIN] Request failed: ${res.status} (${path})`);
+            lastJellyfinDiag = {
+                configured: true,
+                connected: false,
+                statusCode: res.status,
+                error: msg,
+                url: JELLYFIN_URL,
+                checkedAt: Date.now(),
+            };
             return null;
         }
 
-        return await res.json();
-    } catch (err) {
+        const data = await res.json();
+        lastJellyfinDiag = {
+            configured: true,
+            connected: true,
+            statusCode: res.status,
+            url: JELLYFIN_URL,
+            checkedAt: Date.now(),
+        };
+        return data;
+    } catch (err: any) {
+        const msg = err?.name === "AbortError"
+            ? "Jellyfin server request timed out after 10s"
+            : `Jellyfin connection error: ${err?.message || String(err)}`;
         console.error("[JELLYFIN] Connection error:", err);
+        lastJellyfinDiag = {
+            configured: true,
+            connected: false,
+            error: msg,
+            url: JELLYFIN_URL,
+            checkedAt: Date.now(),
+        };
         return null;
+    } finally {
+        clearTimeout(timeoutId);
     }
 }
 
