@@ -375,6 +375,8 @@ interface PhysicalCatalogItem {
     title: string;
     mediaType: "movie" | "series";
     year: string;
+    rating: number | null;
+    seasonCount: number | null;
     sizeBytes: number;
     sizeStr: string;
     fileCount: number;
@@ -455,6 +457,8 @@ async function getPhysicalLibraryCatalog(filterShareLinkId?: number): Promise<{
             title: jfMatch?.Name || phys.title || phys.folder_name,
             mediaType,
             year: String(jfMatch?.ProductionYear || jfMatch?.Year || phys.year || ""),
+            rating: jfMatch?.CommunityRating ? Number(jfMatch.CommunityRating) : null,
+            seasonCount: mediaType === "series" && jfMatch?.ChildCount ? Number(jfMatch.ChildCount) : null,
             sizeBytes: Number(phys.size_bytes || 0),
             sizeStr: String(phys.size_str || "0 B"),
             fileCount: Number(phys.file_count || 0),
@@ -3754,6 +3758,12 @@ function extractSizeMB(text: string): number {
 // ─── UI TEMPLATES ───
 
 function getSharedRemovalPage(user: any, share: any, token: string): string {
+    const safeEsc = (val: unknown) => String(val ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+
     if (!share) {
         return `<!DOCTYPE html>
 <html lang="en">
@@ -3761,7 +3771,7 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Link Unavailable - CineGrab</title>
-    <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
 </head>
 <body>
     <div class="auth-page-container">
@@ -3785,59 +3795,293 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>${share.title.replace(/</g, "&lt;")} - Removal Request List</title>
+    <title>${safeEsc(share.title)} - Removal Request List</title>
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
+    <style>
+        /* Override SPA viewport lock so this standalone page scrolls smoothly */
+        html, body {
+            height: auto !important;
+            min-height: 100vh !important;
+            overflow-y: auto !important;
+            overflow-x: hidden !important;
+            background: var(--bg-base) !important;
+        }
+        .sr-shell {
+            max-width: 1340px;
+            margin: 0 auto;
+            padding: 24px 18px 72px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+        .sr-hero {
+            background: linear-gradient(135deg, rgba(24, 28, 36, 0.96), rgba(14, 17, 23, 0.98));
+            border: 1px solid var(--border-medium);
+            border-radius: 14px;
+            padding: 20px 22px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 16px;
+            box-shadow: var(--shadow-md);
+        }
+        .sr-toolbar {
+            position: sticky;
+            top: 10px;
+            z-index: 40;
+            background: rgba(18, 21, 27, 0.92);
+            backdrop-filter: blur(14px);
+            border: 1px solid var(--border-medium);
+            border-radius: 12px;
+            padding: 12px 14px;
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+        }
+        .sr-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(205px, 1fr));
+            gap: 16px;
+        }
+        .sr-card {
+            background: var(--bg-surface-elevated);
+            border: 1px solid var(--border-subtle);
+            border-radius: 10px;
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+            transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
+        }
+        .sr-card:hover {
+            transform: translateY(-3px);
+            border-color: var(--border-medium);
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.4);
+        }
+        .sr-card.is-marked {
+            border-color: rgba(245, 158, 11, 0.65);
+            box-shadow: 0 0 0 1px rgba(245, 158, 11, 0.2);
+        }
+        .sr-card.is-scheduled {
+            border-color: rgba(239, 68, 68, 0.7);
+            box-shadow: 0 0 0 1px rgba(239, 68, 68, 0.25);
+        }
+        .sr-poster-wrap {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 2 / 3;
+            background: #0d1017;
+            overflow: hidden;
+        }
+        .sr-poster-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
+        }
+        .sr-poster-fallback {
+            width: 100%;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            padding: 16px;
+            text-align: center;
+            color: var(--text-secondary);
+            background: radial-gradient(circle at top, rgba(59, 130, 246, 0.14), rgba(11, 13, 17, 0.98) 70%);
+        }
+        .sr-poster-gradient {
+            position: absolute;
+            inset: 0;
+            background: linear-gradient(180deg, rgba(0,0,0,0.55) 0%, rgba(0,0,0,0) 32%, rgba(0,0,0,0) 58%, rgba(11,13,17,0.92) 100%);
+            pointer-events: none;
+        }
+        .sr-size-pill {
+            position: absolute;
+            top: 8px;
+            left: 8px;
+            z-index: 3;
+            background: rgba(10, 14, 22, 0.86);
+            backdrop-filter: blur(6px);
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            color: #f8fafc;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 8px;
+            border-radius: 6px;
+        }
+        .sr-rating-pill {
+            position: absolute;
+            top: 8px;
+            right: 8px;
+            z-index: 3;
+            background: rgba(10, 14, 22, 0.86);
+            backdrop-filter: blur(6px);
+            border: 1px solid rgba(251, 191, 36, 0.35);
+            color: #fbbf24;
+            font-size: 11px;
+            font-weight: 700;
+            padding: 3px 7px;
+            border-radius: 6px;
+        }
+        .sr-bottom-tags {
+            position: absolute;
+            bottom: 8px;
+            left: 8px;
+            right: 8px;
+            z-index: 3;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 6px;
+        }
+        .sr-body {
+            padding: 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            flex: 1;
+        }
+        .sr-title {
+            font-size: 13.5px;
+            font-weight: 700;
+            color: #fff;
+            line-height: 1.3;
+            display: -webkit-box;
+            -webkit-line-clamp: 2;
+            -webkit-box-orient: vertical;
+            overflow: hidden;
+        }
+        .sr-path {
+            font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+            font-size: 10.5px;
+            color: var(--text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .sr-actions {
+            margin-top: auto;
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding-top: 4px;
+        }
+        .sr-btn-mark {
+            width: 100%;
+            padding: 7px 10px;
+            border-radius: 7px;
+            border: 1px solid rgba(239, 68, 68, 0.45);
+            background: rgba(239, 68, 68, 0.14);
+            color: #fca5a5;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background 0.15s ease, color 0.15s ease;
+        }
+        .sr-btn-mark:hover {
+            background: #ef4444;
+            border-color: #ef4444;
+            color: #fff;
+        }
+        .sr-btn-unmark {
+            width: 100%;
+            padding: 7px 10px;
+            border-radius: 7px;
+            border: 1px solid var(--border-medium);
+            background: rgba(255, 255, 255, 0.06);
+            color: #f8fafc;
+            font-size: 12px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        .sr-btn-unmark:hover {
+            background: rgba(255, 255, 255, 0.14);
+        }
+        .sr-summary-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 12px;
+            border-radius: 8px;
+            background: rgba(245, 158, 11, 0.12);
+            border: 1px solid rgba(245, 158, 11, 0.35);
+            color: #fcd34d;
+            font-size: 12px;
+            font-weight: 600;
+        }
+        @media (max-width: 640px) {
+            .sr-grid {
+                grid-template-columns: repeat(2, minmax(0, 1fr));
+                gap: 12px;
+            }
+            .sr-shell {
+                padding: 14px 12px 60px;
+            }
+        }
+    </style>
 </head>
 <body>
-    <div style="min-height: 100vh; background: var(--bg-primary); color: var(--text-primary); padding: 24px 16px 60px;">
-        <div style="max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px;">
-            <div class="studio-search-card" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;">
-                <div>
-                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                        <span class="chip quality" style="font-size: 11px;">Shared Removal Request List</span>
-                        <span class="chip" style="font-size: 11px; background: rgba(255,255,255,0.08);">Signed in as ${String(user.email || "").replace(/</g, "&lt;")} (${String(user.role || "").toUpperCase()})</span>
-                    </div>
-                    <h1 style="font-size: 20px; font-weight: 700; margin: 8px 0 4px; color: #fff;">${String(share.title || "").replace(/</g, "&lt;")}</h1>
-                    ${share.note ? `<p style="font-size: 13px; color: var(--text-secondary); margin: 0;">${String(share.note).replace(/</g, "&lt;")}</p>` : `<p style="font-size: 12.5px; color: var(--text-secondary); margin: 0;">Select movies or TV shows below to mark them for physical library removal. An Administrator must review and approve before anything is deleted.</p>`}
+    <div class="sr-shell">
+        <div class="sr-hero">
+            <div style="flex: 1; min-width: 260px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                    <span class="chip quality" style="font-size: 11px;">Shared Removal Request List</span>
+                    <span class="chip" style="font-size: 11px; background: rgba(255,255,255,0.08);">${safeEsc(user.email)} (${safeEsc(String(user.role || "").toUpperCase())})</span>
                 </div>
-                <div style="display: flex; gap: 8px; align-items: center;">
-                    <button class="btn-header" onclick="loadSharedItems()">Refresh List</button>
-                    <a href="/" class="btn-header" style="text-decoration: none;">Dashboard</a>
-                </div>
+                <h1 style="font-size: 22px; font-weight: 700; margin: 8px 0 4px; color: #fff;">${safeEsc(share.title)}</h1>
+                ${share.note ? `<p style="font-size: 13px; color: var(--text-secondary); margin: 0;">${safeEsc(share.note)}</p>` : `<p style="font-size: 12.5px; color: var(--text-secondary); margin: 0;">Browse your Jellyfin Movies &amp; TV Shows with posters below and mark titles for removal. An Administrator must review and approve before files are deleted.</p>`}
             </div>
+            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
+                <div class="sr-summary-pill">
+                    <span>Marked: <strong id="srHeroMarkedCount">0</strong></span>
+                    <span style="opacity: 0.45;">•</span>
+                    <span class="tabular-nums" id="srHeroMarkedSize">0 B</span>
+                </div>
+                <button class="btn-header" onclick="loadSharedItems()">Refresh</button>
+                <a href="/" class="btn-header" style="text-decoration: none;">Dashboard</a>
+            </div>
+        </div>
 
-            <div class="studio-search-card" style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;">
-                <input type="text" id="shareSearchInput" class="form-input" style="flex: 1; min-width: 240px;" placeholder="Filter movies or TV shows by title or folder..." oninput="renderSharedLibrary()">
+        <div class="sr-toolbar">
+            <input type="text" id="shareSearchInput" class="form-input" style="flex: 1; min-width: 220px;" placeholder="Search movies or TV shows by title, year, or folder..." oninput="renderSharedLibrary()">
+            <div style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
                 <div class="jf-filter-tabs">
                     <button type="button" class="jf-tab-btn active" data-filter="all" onclick="setShareTypeFilter('all')">All (<span id="shareCountAll">0</span>)</button>
                     <button type="button" class="jf-tab-btn" data-filter="movie" onclick="setShareTypeFilter('movie')">Movies (<span id="shareCountMovie">0</span>)</button>
                     <button type="button" class="jf-tab-btn" data-filter="series" onclick="setShareTypeFilter('series')">TV Shows (<span id="shareCountSeries">0</span>)</button>
                     <button type="button" class="jf-tab-btn" data-filter="marked" onclick="setShareTypeFilter('marked')">Marked (<span id="shareCountMarked">0</span>)</button>
                 </div>
+                <select id="shareSortSelect" class="form-input" style="width: auto; min-width: 155px; background: var(--bg-input); font-size: 12px;" onchange="renderSharedLibrary()">
+                    <option value="size_desc">Sort: Largest First</option>
+                    <option value="title_asc">Sort: Title A–Z</option>
+                    <option value="title_desc">Sort: Title Z–A</option>
+                    <option value="marked_first">Sort: Marked First</option>
+                </select>
             </div>
+        </div>
 
-            <div class="history-card">
-                <div class="data-table-wrap">
-                    <table class="data-table">
-                        <thead>
-                            <tr>
-                                <th>Title</th>
-                                <th>Type</th>
-                                <th>Physical Folder</th>
-                                <th>Size</th>
-                                <th>Status</th>
-                                <th style="text-align: right;">Action</th>
-                            </tr>
-                        </thead>
-                        <tbody id="sharedLibraryTableBody">
-                            <tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--text-muted);">Loading library items...</td></tr>
-                        </tbody>
-                    </table>
-                </div>
+        <datalist id="removalReasonsList">
+            <option value="Low quality / Replace">
+            <option value="Duplicate copy">
+            <option value="Already watched">
+            <option value="Free up disk space">
+            <option value="Broken audio / video">
+        </datalist>
+
+        <div id="sharedLibraryGrid" class="sr-grid">
+            <div style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: var(--text-muted);">
+                <div class="spinner" style="margin: 0 auto 12px;"></div>
+                <div>Loading Movies &amp; TV Shows with thumbnails...</div>
             </div>
         </div>
     </div>
@@ -3851,6 +4095,15 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
 
         function esc(s) {
             return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function formatBytes(bytes) {
+            const n = Number(bytes || 0);
+            if (!n || n <= 0) return '0 B';
+            const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+            let i = 0, v = n;
+            while (v >= 1024 && i < units.length - 1) { v /= 1024; i++; }
+            return v.toFixed(i === 0 ? 0 : 2) + ' ' + units[i];
         }
 
         function showShareToast(msg, type = 'info') {
@@ -3869,73 +4122,130 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             renderSharedLibrary();
         }
 
+        function handleShareImgError(imgEl) {
+            if (imgEl) {
+                imgEl.style.display = 'none';
+                if (imgEl.nextElementSibling) imgEl.nextElementSibling.style.display = 'flex';
+            }
+        }
+
         async function loadSharedItems() {
-            const tbody = document.getElementById('sharedLibraryTableBody');
+            const grid = document.getElementById('sharedLibraryGrid');
             try {
                 const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/items', { credentials: 'include' });
                 const data = await res.json();
                 if (!res.ok || !data.success) {
-                    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--accent-rose);">' + esc(data.error || 'Failed to load items') + '</td></tr>';
+                    grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding: 48px 20px; color: var(--accent-rose);">' + esc(data.error || 'Failed to load items') + '</div>';
                     return;
                 }
                 sharedItems = data.items || [];
+                const markedItems = sharedItems.filter(x => x.pendingRequest || x.scheduledRequest);
+                const markedBytes = markedItems.reduce((sum, x) => sum + Number(x.sizeBytes || 0), 0);
+
                 document.getElementById('shareCountAll').textContent = sharedItems.length;
                 document.getElementById('shareCountMovie').textContent = sharedItems.filter(x => x.mediaType === 'movie').length;
                 document.getElementById('shareCountSeries').textContent = sharedItems.filter(x => x.mediaType === 'series').length;
-                document.getElementById('shareCountMarked').textContent = sharedItems.filter(x => x.pendingRequest || x.scheduledRequest).length;
+                document.getElementById('shareCountMarked').textContent = markedItems.length;
+                document.getElementById('srHeroMarkedCount').textContent = markedItems.length;
+                document.getElementById('srHeroMarkedSize').textContent = formatBytes(markedBytes);
                 renderSharedLibrary();
             } catch (err) {
-                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--accent-rose);">' + esc(err.message) + '</td></tr>';
+                grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding: 48px 20px; color: var(--accent-rose);">' + esc(err.message) + '</div>';
             }
         }
 
         function renderSharedLibrary() {
-            const tbody = document.getElementById('sharedLibraryTableBody');
+            const grid = document.getElementById('sharedLibraryGrid');
             const q = (document.getElementById('shareSearchInput')?.value || '').trim().toLowerCase();
+            const sortBy = document.getElementById('shareSortSelect')?.value || 'size_desc';
+
             const list = sharedItems.filter(it => {
                 if (shareFilter === 'movie' && it.mediaType !== 'movie') return false;
                 if (shareFilter === 'series' && it.mediaType !== 'series') return false;
                 if (shareFilter === 'marked' && !it.pendingRequest && !it.scheduledRequest) return false;
-                if (q && !(it.title || '').toLowerCase().includes(q) && !(it.physicalPath || '').toLowerCase().includes(q)) return false;
+                if (q) {
+                    const matchTitle = (it.title || '').toLowerCase().includes(q);
+                    const matchPath = (it.physicalPath || '').toLowerCase().includes(q);
+                    const matchYear = (it.year || '').toLowerCase().includes(q);
+                    if (!matchTitle && !matchPath && !matchYear) return false;
+                }
                 return true;
             });
 
+            list.sort((a, b) => {
+                if (sortBy === 'marked_first') {
+                    const am = (a.scheduledRequest || a.pendingRequest) ? 1 : 0;
+                    const bm = (b.scheduledRequest || b.pendingRequest) ? 1 : 0;
+                    if (am !== bm) return bm - am;
+                }
+                if (sortBy === 'title_asc') return (a.title || '').localeCompare(b.title || '');
+                if (sortBy === 'title_desc') return (b.title || '').localeCompare(a.title || '');
+                return Number(b.sizeBytes || 0) - Number(a.sizeBytes || 0);
+            });
+
             if (list.length === 0) {
-                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 28px; color: var(--text-muted);">No matching library items found.</td></tr>';
+                grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding: 56px 20px; color: var(--text-muted);">No matching movies or TV shows found.</div>';
                 return;
             }
 
-            tbody.innerHTML = list.map((it) => {
+            grid.innerHTML = list.map((it) => {
                 const origIdx = sharedItems.indexOf(it);
                 const reqObj = it.scheduledRequest || it.pendingRequest;
-                const statusBadge = it.scheduledRequest
-                    ? '<span class="status-badge failed">Scheduled (Admin Deleting)</span>'
-                    : it.pendingRequest
-                    ? '<span class="status-badge paused">Marked: Awaiting Admin</span>'
-                    : '<span style="color: var(--text-muted); font-size: 12px;">In Library</span>';
+                const isScheduled = Boolean(it.scheduledRequest);
+                const isMarked = Boolean(it.pendingRequest);
+                const isSeries = it.mediaType === 'series';
+
+                const posterHtml = it.posterUrl
+                    ? '<img class="sr-poster-img" src="' + esc(it.posterUrl) + '" alt="' + esc(it.title) + '" loading="lazy" onerror="handleShareImgError(this)">'
+                      + '<div class="sr-poster-fallback" style="display:none;"><svg class="tabler-icon" style="width:32px;height:32px;" viewBox="0 0 24 24"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 12l16 0"/></svg><span style="font-size:12px;font-weight:600;">' + esc(it.title) + '</span></div>'
+                    : '<div class="sr-poster-fallback"><svg class="tabler-icon" style="width:32px;height:32px;" viewBox="0 0 24 24"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 12l16 0"/></svg><span style="font-size:12px;font-weight:600;">' + esc(it.title) + '</span></div>';
+
+                const statusTag = isScheduled
+                    ? '<span class="status-badge failed" style="font-size:10px;">Deleting</span>'
+                    : isMarked
+                    ? '<span class="status-badge paused" style="font-size:10px;">Marked</span>'
+                    : (it.rating ? '<span class="sr-rating-pill">&#9733; ' + Number(it.rating).toFixed(1) + '</span>' : '');
+
+                const topRightBadge = (isScheduled || isMarked)
+                    ? '<div style="position:absolute; top:8px; right:8px; z-index:3;">' + statusTag + '</div>'
+                    : statusTag;
+
+                const subMetaTag = isSeries && it.seasonCount
+                    ? '<span class="chip series-tag" style="font-size:10px;">' + it.seasonCount + ' Season' + (it.seasonCount > 1 ? 's' : '') + '</span>'
+                    : '<span class="chip" style="font-size:10px; background:rgba(0,0,0,0.65);">' + (it.fileCount || 1) + ' file' + ((it.fileCount || 1) > 1 ? 's' : '') + '</span>';
 
                 let actionHtml = '';
                 if (!reqObj) {
-                    actionHtml = '<div style="display:inline-flex; gap:6px; align-items:center;">'
-                        + '<input type="text" class="form-input" id="reason_' + origIdx + '" placeholder="Reason (optional)" style="width:155px; padding:4px 8px; font-size:11.5px;">'
-                        + '<button class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding:5px 10px;" onclick="markItemForRemoval(' + origIdx + ')">Mark to Remove</button>'
+                    actionHtml = '<div class="sr-actions">'
+                        + '<input type="text" class="form-input" list="removalReasonsList" id="reason_' + origIdx + '" placeholder="Reason (optional)" style="padding:5px 8px; font-size:11.5px;">'
+                        + '<button type="button" class="sr-btn-mark" onclick="markItemForRemoval(' + origIdx + ')">Mark to Remove</button>'
                         + '</div>';
                 } else if (it.pendingRequest && (CURRENT_USER.role === 'admin' || it.pendingRequest.requestedBy === CURRENT_USER.id)) {
-                    actionHtml = '<button class="btn-header" onclick="unmarkItem(' + it.pendingRequest.id + ')" style="padding:5px 10px;">Unmark</button>';
+                    actionHtml = '<div class="sr-actions">'
+                        + '<div style="font-size:11px; color:#fcd34d; line-height:1.35;">Marked by ' + esc(it.pendingRequest.requestedByName || 'Mod') + (it.pendingRequest.reason ? ': ' + esc(it.pendingRequest.reason) : '') + '</div>'
+                        + '<button type="button" class="sr-btn-unmark" onclick="unmarkItem(' + it.pendingRequest.id + ')">Unmark Request</button>'
+                        + '</div>';
                 } else {
-                    actionHtml = '<span style="font-size:11.5px; color: var(--text-muted);">Locked</span>';
+                    actionHtml = '<div class="sr-actions"><span style="font-size:11px; color:var(--text-muted); text-align:center; padding:6px 0;">Awaiting Admin Review</span></div>';
                 }
 
-                return '<tr>'
-                    + '<td><div style="font-weight:600; color:#fff;">' + esc(it.title) + (it.year ? ' <span style="color:var(--text-muted);font-weight:400;">(' + esc(it.year) + ')</span>' : '') + '</div>'
-                    + (it.pendingRequest?.reason ? '<div style="font-size:11px; color: var(--text-secondary); margin-top:2px;">Note: ' + esc(it.pendingRequest.reason) + ' — by ' + esc(it.pendingRequest.requestedByName || 'Mod') + '</div>' : '')
-                    + '</td>'
-                    + '<td><span class="chip ' + (it.mediaType === 'movie' ? 'quality' : 'best') + '">' + (it.mediaType === 'movie' ? 'Movie' : 'TV Show') + '</span></td>'
-                    + '<td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">' + esc(it.physicalPath) + '</td>'
-                    + '<td class="tabular-nums">' + esc(it.sizeStr) + '</td>'
-                    + '<td>' + statusBadge + '</td>'
-                    + '<td style="text-align:right; white-space:nowrap;">' + actionHtml + '</td>'
-                    + '</tr>';
+                return '<div class="sr-card ' + (isScheduled ? 'is-scheduled' : (isMarked ? 'is-marked' : '')) + '">'
+                    + '<div class="sr-poster-wrap">'
+                    + posterHtml
+                    + '<div class="sr-poster-gradient"></div>'
+                    + '<div class="sr-size-pill tabular-nums">' + esc(it.sizeStr) + '</div>'
+                    + topRightBadge
+                    + '<div class="sr-bottom-tags">'
+                    + '<span class="chip ' + (isSeries ? 'best' : 'quality') + '" style="font-size:10px;">' + (isSeries ? 'TV Show' : 'Movie') + (it.year ? ' &middot; ' + esc(it.year) : '') + '</span>'
+                    + subMetaTag
+                    + '</div>'
+                    + '</div>'
+                    + '<div class="sr-body">'
+                    + '<div class="sr-title" title="' + esc(it.title) + '">' + esc(it.title) + '</div>'
+                    + '<div class="sr-path" title="' + esc(it.physicalPath) + '">' + esc(it.physicalPath) + '</div>'
+                    + actionHtml
+                    + '</div>'
+                    + '</div>';
             }).join('');
         }
 
