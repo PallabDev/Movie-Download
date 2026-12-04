@@ -6,6 +6,7 @@ import {
     timestamp,
     boolean,
     integer,
+    bigint,
     jsonb,
     real,
 } from "drizzle-orm/pg-core";
@@ -123,6 +124,48 @@ export const scraperSources = pgTable("scraper_sources", {
     priority: integer("priority").default(1).notNull(),
     headers: jsonb("headers"),
     metadata: jsonb("metadata"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Shareable Removal Links (Admin creates link so Mods can mark movies/shows for removal)
+export const removalShareLinks = pgTable("removal_share_links", {
+    id: serial("id").primaryKey(),
+    token: varchar("token", { length: 64 }).notNull().unique(),
+    title: varchar("title", { length: 255 }).notNull(),
+    note: text("note"),
+    createdBy: integer("created_by").notNull(),
+    createdByName: varchar("created_by_name", { length: 255 }),
+    isActive: boolean("is_active").default(true).notNull(),
+    expiresAt: timestamp("expires_at"),
+    createdAt: timestamp("created_at").defaultNow().notNull(),
+    updatedAt: timestamp("updated_at").defaultNow().notNull(),
+});
+
+// Physical Library Deletion Queue & Mod Marks (approved by Admin with 10s cancellation timer)
+export const libraryDeletionRequests = pgTable("library_deletion_requests", {
+    id: serial("id").primaryKey(),
+    shareLinkId: integer("share_link_id"),
+    jellyfinId: varchar("jellyfin_id", { length: 120 }),
+    title: varchar("title", { length: 500 }).notNull(),
+    mediaType: varchar("media_type", { length: 20 }).notNull().default("movie"), // "movie" | "series"
+    year: varchar("year", { length: 10 }),
+    tmdbId: integer("tmdb_id"),
+    physicalPath: text("physical_path").notNull(),
+    sizeBytes: bigint("size_bytes", { mode: "number" }).default(0),
+    sizeStr: varchar("size_str", { length: 50 }),
+    reason: text("reason"),
+    status: varchar("status", { length: 30 }).notNull().default("pending"), // "pending" | "scheduled" | "deleting" | "deleted" | "cancelled" | "rejected" | "failed"
+    requestedBy: integer("requested_by"),
+    requestedByName: varchar("requested_by_name", { length: 255 }),
+    requestedByEmail: varchar("requested_by_email", { length: 255 }),
+    approvedBy: integer("approved_by"),
+    approvedByName: varchar("approved_by_name", { length: 255 }),
+    batchId: varchar("batch_id", { length: 64 }),
+    scheduledDeleteAt: timestamp("scheduled_delete_at"),
+    deletedAt: timestamp("deleted_at"),
+    freedBytes: bigint("freed_bytes", { mode: "number" }).default(0),
+    error: text("error"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

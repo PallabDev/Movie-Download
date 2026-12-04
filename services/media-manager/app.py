@@ -1623,6 +1623,240 @@ def api_optimize_clear_history():
     return jsonify({"status": "ok", "message": "Optimisation history cleared."})
 
 
+def _calc_entry_stats(target: Path) -> Tuple[int, int]:
+    """Returns (total_size_bytes, file_count) for a library file or directory."""
+    if not target.exists():
+        return 0, 0
+    if target.is_file():
+        try:
+            return target.stat().st_size, 1
+        except OSError:
+            return 0, 1
+
+    total_size = 0
+    file_count = 0
+    stack = [target]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(Path(entry.path))
+                        elif entry.is_file(follow_symlinks=False):
+                            total_size += entry.stat(follow_symlinks=False).st_size
+                            file_count += 1
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return total_size, file_count
+
+
+def resolve_library_delete_target(raw_path: str) -> Tuple[Optional[Path], Optional[str], Optional[str]]:
+    """
+    Resolves any physical or Jellyfin library path into a strict top-level Movie or Show
+    target directly inside DEST_MOVIES_DIR or DEST_SHOWS_DIR.
+    """
+    cleaned = (raw_path or "").strip().replace("\\", "/")
+    if not cleaned or ".." in cleaned.split("/"):
+        return None, None, "Invalid path"
+
+    movies_bucket = re.escape(DEST_MOVIES_DIR.name)
+    shows_bucket = re.escape(DEST_SHOWS_DIR.name)
+    match = re.search(rf"(?:^|/)({movies_bucket}|{shows_bucket}|Movies|Shows)/([^/]+)(?:/.*)?$", cleaned)
+    if not match:
+        return None, None, "Path must target an entry under Movies/ or Shows/"
+
+    bucket, top_name = match.group(1), match.group(2).strip()
+    if not top_name or top_name in (".", "..") or top_name.startswith("."):
+        return None, None, "Invalid media folder name"
+
+    is_movie = bucket.lower() == "movies" or bucket == DEST_MOVIES_DIR.name
+    base_dir = DEST_MOVIES_DIR if is_movie else DEST_SHOWS_DIR
+    media_type = "movie" if is_movie else "series"
+
+    raw_child = base_dir / top_name
+    if raw_child.is_symlink():
+        return None, None, "Refusing to delete symlink target"
+
+    resolved = raw_child.resolve()
+    if resolved.parent != base_dir or resolved in (LIBRARY_DIR, DEST_MOVIES_DIR, DEST_SHOWS_DIR):
+        return None, None, "Resolved target escapes Movies/ or Shows/ root"
+
+    return resolved, media_type, None
+
+
+@app.get("/api/library/items")
+def api_library_items():
+    """Lists all physical Movie and Show entries directly inside LIBRARY_DIR/Movies and Shows."""
+    items = []
+    for base_dir, media_type, prefix in (
+        (DEST_MOVIES_DIR, "movie", DEST_MOVIES_DIR.name),
+        (DEST_SHOWS_DIR, "series", DEST_SHOWS_DIR.name),
+    ):
+        if not base_dir.exists():
+            continue
+        try:
+            entries = sorted(base_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            entries = []
+
+        for entry in entries:
+            if entry.name.startswith(".") or entry.is_symlink():
+                continue
+            if not entry.is_dir() and not (media_type == "movie" and entry.suffix.lower() in VIDEO_EXTS):
+                continue
+
+            size_bytes, file_count = _calc_entry_stats(entry)
+            display_name = clean_title_display(entry.name) or entry.name
+            items.append({
+                "relative_path": f"{prefix}/{entry.name}",
+                "folder_name": entry.name,
+                "title": display_name,
+                "normalized_title": normalize_title(entry.name),
+                "year": extract_year(entry.name),
+                "media_type": media_type,
+                "is_dir": entry.is_dir(),
+                "file_count": file_count,
+                "size_bytes": size_bytes,
+                "size_str": format_bytes_str(size_bytes),
+            })
+
+    return jsonify({
+        "status": "ok",
+        "library_dir": str(LIBRARY_DIR),
+        "items": items,
+    })
+
+
+@app.post("/api/library/delete")
+def api_library_delete():
+    """Permanently deletes entire Movie/Show folders (or standalone movie files) from disk and refreshes Jellyfin."""
+    payload = request.get_json(force=True, silent=True) or {}
+    raw_targets = payload.get("targetPaths") or payload.get("paths") or []
+    if isinstance(raw_targets, str):
+        raw_targets = [raw_targets]
+    if not raw_targets and payload.get("path"):
+        raw_targets = [payload["path"]]
+
+    if not raw_targets:
+        return jsonify({"status": "error", "message": "No targetPaths specified."}), 400
+
+    # Deduplicate resolved targets
+    resolved_targets: List[Tuple[str, Path, str]] = []
+    seen_resolved = set()
+    rejected: List[Dict[str, str]] = []
+
+    for raw in raw_targets:
+        target_path, media_type, err = resolve_library_delete_target(str(raw))
+        if err or not target_path or not media_type:
+            rejected.append({"target": str(raw), "error": err or "Invalid path"})
+            continue
+        key = str(target_path)
+        if key not in seen_resolved:
+            seen_resolved.add(key)
+            resolved_targets.append((str(raw), target_path, media_type))
+
+    if not resolved_targets:
+        return jsonify({
+            "status": "error",
+            "message": "No valid physical library targets found.",
+            "rejected": rejected,
+        }), 400
+
+    deleted: List[Dict[str, Any]] = []
+    total_freed = 0
+    total_files_removed = 0
+
+    with db() as conn:
+        for raw, target_path, media_type in resolved_targets:
+            target_str = str(target_path)
+            like_prefix = target_str.rstrip("/") + "/%"
+
+            active_job = conn.execute(
+                """
+                SELECT id FROM optimisation_jobs
+                WHERE (source_path = %s OR source_path LIKE %s)
+                  AND status NOT IN ('completed', 'failed')
+                LIMIT 1
+                """,
+                (target_str, like_prefix),
+            ).fetchone()
+            if active_job:
+                rejected.append({
+                    "target": raw,
+                    "error": "Active optimization job running for this media; cancel it before deleting.",
+                })
+                continue
+
+            if not target_path.exists():
+                rejected.append({"target": raw, "error": "Physical path not found on disk"})
+                continue
+
+            size_bytes, file_count = _calc_entry_stats(target_path)
+            try:
+                if target_path.is_dir():
+                    shutil.rmtree(target_path)
+                else:
+                    target_path.unlink()
+
+                conn.execute(
+                    "DELETE FROM media_file_cache WHERE path = %s OR path LIKE %s",
+                    (target_str, like_prefix),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM optimisation_events
+                    WHERE job_id IN (
+                        SELECT id FROM optimisation_jobs
+                        WHERE (source_path = %s OR source_path LIKE %s)
+                          AND status IN ('completed', 'failed')
+                    )
+                    """,
+                    (target_str, like_prefix),
+                )
+                conn.execute(
+                    """
+                    DELETE FROM optimisation_jobs
+                    WHERE (source_path = %s OR source_path LIKE %s)
+                      AND status IN ('completed', 'failed')
+                    """,
+                    (target_str, like_prefix),
+                )
+
+                rel_target = f"{DEST_MOVIES_DIR.name if media_type == 'movie' else DEST_SHOWS_DIR.name}/{target_path.name}"
+                total_freed += size_bytes
+                total_files_removed += file_count
+                deleted.append({
+                    "target": raw,
+                    "relative_path": rel_target,
+                    "media_type": media_type,
+                    "freed_bytes": size_bytes,
+                    "freed_str": format_bytes_str(size_bytes),
+                    "files_removed": file_count,
+                })
+            except Exception as exc:
+                rejected.append({"target": raw, "error": str(exc)})
+
+    if deleted:
+        threading.Thread(target=trigger_jellyfin_refresh, daemon=True).start()
+        socketio.emit("queue_update", queue_snapshot())
+
+    return jsonify({
+        "status": "ok" if deleted or not rejected else "error",
+        "deleted": deleted,
+        "rejected": rejected,
+        "deleted_count": len(deleted),
+        "freed_bytes": total_freed,
+        "freed_str": format_bytes_str(total_freed),
+        "files_removed": total_files_removed,
+    }), (200 if deleted or not rejected else 400)
+
+
 # ---------------------------------------------------------------------------
 # Legacy Web Routes (Preserving direct browser access on port 5687)
 # ---------------------------------------------------------------------------

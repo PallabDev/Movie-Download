@@ -1,9 +1,10 @@
 import express from "express";
 import cookieParser from "cookie-parser";
+import { randomBytes } from "node:crypto";
 import { env } from "../../common/utils/env.js";
 import { db, schema } from "../../common/db/index.js";
-import { eq, or, and, desc, like, ilike, sql, count } from "drizzle-orm";
-import { register, login, extractUser, extractUserAsync, tryRefreshToken, getAllUsers, updateUser, deleteUser, type UserRole } from "../../common/auth/auth.js";
+import { eq, or, and, desc, like, ilike, sql, count, inArray } from "drizzle-orm";
+import { register, login, extractUser, extractUserAsync, tryRefreshToken, getAllUsers, getUserById, updateUser, deleteUser, type UserRole } from "../../common/auth/auth.js";
 import { checkMovieExists, checkSeriesExists, getLibraryStats, getAllMovies, getAllSeries, checkMediaExists, getSeriesEpisodes, getJellyfinDiagnostics } from "../../common/jellyfin/client.js";
 import { downloadQueue, secureBotFileToSavedMessages } from "../queue/queue.js";
 import { getHarness } from "../../../command/harness.js";
@@ -48,6 +49,14 @@ app.use(express.static("public", { maxAge: 0, etag: false }));
 // In-memory search sessions: searchId -> { botUsername, sentId, btnMsgId, buttons, title, type, year }
 const searchSessions = new Map<string, any>();
 const downloadTraceLogs = new Map<string, any>();
+const MEDIA_MANAGER_URL = process.env.MEDIA_MANAGER_URL || "http://localhost:5687";
+
+function sanitizeInternalRedirect(raw: unknown): string {
+    if (typeof raw !== "string") return "/";
+    const trimmed = raw.trim();
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return trimmed;
+    return "/";
+}
 
 // ─── AUTH MIDDLEWARE ───
 
@@ -316,6 +325,883 @@ app.post("/api/admin/sources/test", requireAdmin, async (req, res) => {
         res.json(testResult);
     } catch (err: any) {
         res.status(500).json({ success: false, status: "error", latency_ms: 0, message: err.message });
+    }
+});
+
+// ─── PHYSICAL LIBRARY DELETION & MOD REMOVAL SHARE LINKS ───
+
+const LIBRARY_DELETE_DELAY_MS = 10_000;
+
+interface ScheduledLibraryDeletionBatch {
+    batchId: string;
+    requestIds: number[];
+    targetPaths: string[];
+    totalSizeBytes: number;
+    itemsSummary: Array<{ id: number; title: string; physicalPath: string; mediaType: string; sizeStr: string }>;
+    executeAtMs: number;
+    adminUserId: number;
+    adminName: string;
+    timer: NodeJS.Timeout;
+}
+
+const scheduledLibraryDeletionBatches = new Map<string, ScheduledLibraryDeletionBatch>();
+
+function extractLibraryRelativeFolderFromJellyfinPath(jfPath?: string): string | null {
+    if (!jfPath || typeof jfPath !== "string") return null;
+    const normalized = jfPath.replace(/\\/g, "/");
+    const m = normalized.match(/(?:^|\/)(Movies|Shows)\/([^/]+)(?:\/.*)?$/);
+    if (!m) return null;
+    return `${m[1]}/${m[2]}`;
+}
+
+function normalizeTitleKey(raw: string): string {
+    return (raw || "")
+        .toLowerCase()
+        .replace(/[\(\[\{]\s*\d{4}\s*[\)\]\}]/g, "")
+        .replace(/[^a-z0-9]/g, "");
+}
+
+async function resolveActorDisplayName(user: { userId: number; email: string }): Promise<string> {
+    try {
+        const row = await getUserById(user.userId);
+        if (row?.name) return row.name;
+    } catch {}
+    return user.email ? user.email.split("@")[0] : "Staff";
+}
+
+interface PhysicalCatalogItem {
+    physicalPath: string;
+    folderName: string;
+    title: string;
+    mediaType: "movie" | "series";
+    year: string;
+    sizeBytes: number;
+    sizeStr: string;
+    fileCount: number;
+    jellyfinId: string | null;
+    tmdbId: number | null;
+    posterUrl: string | null;
+    pendingRequest: any | null;
+    scheduledRequest: any | null;
+}
+
+async function getPhysicalLibraryCatalog(filterShareLinkId?: number): Promise<{
+    items: PhysicalCatalogItem[];
+    mediaManagerOnline: boolean;
+    error?: string;
+}> {
+    let physicalItems: any[] = [];
+    let mediaManagerOnline = false;
+    let mmError: string | undefined;
+
+    try {
+        const mmRes = await fetch(`${MEDIA_MANAGER_URL}/api/library/items`, { signal: AbortSignal.timeout(10000) });
+        const mmData: any = await mmRes.json().catch(() => ({}));
+        if (mmRes.ok && Array.isArray(mmData.items)) {
+            physicalItems = mmData.items;
+            mediaManagerOnline = true;
+        } else {
+            mmError = mmData.message || mmData.error || `Media Manager returned HTTP ${mmRes.status}`;
+        }
+    } catch (err: any) {
+        mmError = `Media Manager unreachable: ${err?.message || String(err)}`;
+    }
+
+    const [jfMovies, jfSeries, activeMarks] = await Promise.all([
+        getAllMovies().catch(() => []),
+        getAllSeries().catch(() => []),
+        db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(inArray(schema.libraryDeletionRequests.status, ["pending", "scheduled", "deleting"]))
+            .orderBy(desc(schema.libraryDeletionRequests.createdAt)),
+    ]);
+
+    const jfByRelPath = new Map<string, any>();
+    const jfByNormTitle = new Map<string, any>();
+    for (const jf of [...(jfMovies || []), ...(jfSeries || [])]) {
+        const rel = extractLibraryRelativeFolderFromJellyfinPath(jf.Path);
+        if (rel) {
+            jfByRelPath.set(rel.toLowerCase(), jf);
+        }
+        const typeKey = jf.Type === "Series" ? "series" : "movie";
+        const normKey = `${typeKey}_${normalizeTitleKey(jf.Name || "")}`;
+        if (!jfByNormTitle.has(normKey)) jfByNormTitle.set(normKey, jf);
+    }
+
+    const marksByPath = new Map<string, { pending: any | null; scheduled: any | null }>();
+    for (const reqRow of activeMarks) {
+        if (filterShareLinkId && reqRow.shareLinkId !== filterShareLinkId && reqRow.status === "pending") {
+            continue;
+        }
+        const key = reqRow.physicalPath;
+        const entry = marksByPath.get(key) || { pending: null, scheduled: null };
+        if (reqRow.status === "pending" && !entry.pending) entry.pending = reqRow;
+        if ((reqRow.status === "scheduled" || reqRow.status === "deleting") && !entry.scheduled) entry.scheduled = reqRow;
+        marksByPath.set(key, entry);
+    }
+
+    const items: PhysicalCatalogItem[] = physicalItems.map((phys) => {
+        const mediaType: "movie" | "series" = phys.media_type === "series" ? "series" : "movie";
+        const jfMatch =
+            jfByRelPath.get(String(phys.relative_path || "").toLowerCase()) ||
+            jfByNormTitle.get(`${mediaType}_${normalizeTitleKey(phys.title || phys.folder_name || "")}`);
+
+        const markState = marksByPath.get(phys.relative_path) || { pending: null, scheduled: null };
+        const tmdbRaw = jfMatch?.ProviderIds?.Tmdb ? Number(jfMatch.ProviderIds.Tmdb) : null;
+        return {
+            physicalPath: phys.relative_path,
+            folderName: phys.folder_name,
+            title: jfMatch?.Name || phys.title || phys.folder_name,
+            mediaType,
+            year: String(jfMatch?.ProductionYear || jfMatch?.Year || phys.year || ""),
+            sizeBytes: Number(phys.size_bytes || 0),
+            sizeStr: String(phys.size_str || "0 B"),
+            fileCount: Number(phys.file_count || 0),
+            jellyfinId: jfMatch?.Id || null,
+            tmdbId: tmdbRaw && !isNaN(tmdbRaw) ? tmdbRaw : null,
+            posterUrl: jfMatch?.Id ? `/api/jellyfin/image/${jfMatch.Id}` : null,
+            pendingRequest: markState.pending,
+            scheduledRequest: markState.scheduled,
+        };
+    });
+
+    return { items, mediaManagerOnline, error: mmError };
+}
+
+async function executeScheduledLibraryDeletionBatch(batchId: string) {
+    const batch = scheduledLibraryDeletionBatches.get(batchId);
+    if (!batch) return;
+    scheduledLibraryDeletionBatches.delete(batchId);
+
+    try {
+        const stillScheduled = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(and(
+                eq(schema.libraryDeletionRequests.batchId, batchId),
+                eq(schema.libraryDeletionRequests.status, "scheduled")
+            ));
+
+        if (stillScheduled.length === 0) {
+            return;
+        }
+
+        const activeIds = stillScheduled.map((r) => r.id);
+        await db
+            .update(schema.libraryDeletionRequests)
+            .set({ status: "deleting", updatedAt: new Date() })
+            .where(inArray(schema.libraryDeletionRequests.id, activeIds));
+
+        const targetPaths = Array.from(new Set(stillScheduled.map((r) => r.physicalPath)));
+        const mmRes = await fetch(`${MEDIA_MANAGER_URL}/api/library/delete`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ targetPaths }),
+            signal: AbortSignal.timeout(30000),
+        });
+        const mmData: any = await mmRes.json().catch(() => ({}));
+
+        const deletedByPath = new Map<string, any>();
+        for (const d of mmData.deleted || []) {
+            if (d?.relative_path) deletedByPath.set(String(d.relative_path), d);
+            if (d?.target) deletedByPath.set(String(d.target), d);
+        }
+        const rejectedByPath = new Map<string, string>();
+        for (const rej of mmData.rejected || []) {
+            if (rej?.target) rejectedByPath.set(String(rej.target), rej.error || "Deletion rejected");
+        }
+
+        const now = new Date();
+        for (const row of stillScheduled) {
+            const hit = deletedByPath.get(row.physicalPath);
+            if (hit) {
+                await db
+                    .update(schema.libraryDeletionRequests)
+                    .set({
+                        status: "deleted",
+                        deletedAt: now,
+                        freedBytes: Number(hit.freed_bytes || row.sizeBytes || 0),
+                        error: null,
+                        updatedAt: now,
+                    })
+                    .where(eq(schema.libraryDeletionRequests.id, row.id));
+
+                // Also mark any duplicate pending requests pointing at the same physicalPath as deleted
+                await db
+                    .update(schema.libraryDeletionRequests)
+                    .set({
+                        status: "deleted",
+                        deletedAt: now,
+                        approvedBy: batch.adminUserId,
+                        approvedByName: batch.adminName,
+                        updatedAt: now,
+                    })
+                    .where(and(
+                        eq(schema.libraryDeletionRequests.physicalPath, row.physicalPath),
+                        eq(schema.libraryDeletionRequests.status, "pending")
+                    ));
+
+                if (row.tmdbId) {
+                    await db
+                        .update(schema.ottReleases)
+                        .set({ jellyfinExists: false, updatedAt: now })
+                        .where(and(
+                            eq(schema.ottReleases.tmdbId, row.tmdbId),
+                            eq(schema.ottReleases.mediaType, row.mediaType)
+                        ))
+                        .catch(() => {});
+                }
+            } else {
+                const errMsg = rejectedByPath.get(row.physicalPath) || mmData.message || "Physical deletion failed";
+                await db
+                    .update(schema.libraryDeletionRequests)
+                    .set({
+                        status: "failed",
+                        error: errMsg,
+                        updatedAt: now,
+                    })
+                    .where(eq(schema.libraryDeletionRequests.id, row.id));
+            }
+        }
+
+        // Reset cached Jellyfin catalog so /jellyfin and OTT badges refresh cleanly
+        cachedJellyfinMedia = null;
+        lastJellyfinFetch = 0;
+        console.log(`[LIBRARY-DELETE] Executed batch ${batchId}: ${(mmData.deleted || []).length} deleted (${mmData.freed_str || "0 B"})`);
+    } catch (err: any) {
+        console.error(`[LIBRARY-DELETE] Batch ${batchId} error:`, err?.message || err);
+        await db
+            .update(schema.libraryDeletionRequests)
+            .set({
+                status: "failed",
+                error: err?.message || "Media Manager deletion error",
+                updatedAt: new Date(),
+            })
+            .where(and(
+                eq(schema.libraryDeletionRequests.batchId, batchId),
+                eq(schema.libraryDeletionRequests.status, "deleting")
+            ))
+            .catch(() => {});
+    }
+}
+
+async function scheduleLibraryDeletionBatch(params: {
+    rows: Array<{ id: number; title: string; physicalPath: string; mediaType: string; sizeBytes: number | null; sizeStr: string | null }>;
+    adminUserId: number;
+    adminName: string;
+}) {
+    const batchId = `delbatch_${randomBytes(6).toString("hex")}`;
+    const executeAtMs = Date.now() + LIBRARY_DELETE_DELAY_MS;
+    const executeAt = new Date(executeAtMs);
+    const requestIds = params.rows.map((r) => r.id);
+    const targetPaths = Array.from(new Set(params.rows.map((r) => r.physicalPath)));
+    const totalSizeBytes = params.rows.reduce((sum, r) => sum + Number(r.sizeBytes || 0), 0);
+
+    await db
+        .update(schema.libraryDeletionRequests)
+        .set({
+            status: "scheduled",
+            batchId,
+            scheduledDeleteAt: executeAt,
+            approvedBy: params.adminUserId,
+            approvedByName: params.adminName,
+            error: null,
+            updatedAt: new Date(),
+        })
+        .where(inArray(schema.libraryDeletionRequests.id, requestIds));
+
+    const timer = setTimeout(() => {
+        executeScheduledLibraryDeletionBatch(batchId).catch(() => {});
+    }, LIBRARY_DELETE_DELAY_MS);
+
+    const summary = params.rows.map((r) => ({
+        id: r.id,
+        title: r.title,
+        physicalPath: r.physicalPath,
+        mediaType: r.mediaType,
+        sizeStr: r.sizeStr || "Unknown",
+    }));
+
+    scheduledLibraryDeletionBatches.set(batchId, {
+        batchId,
+        requestIds,
+        targetPaths,
+        totalSizeBytes,
+        itemsSummary: summary,
+        executeAtMs,
+        adminUserId: params.adminUserId,
+        adminName: params.adminName,
+        timer,
+    });
+
+    return {
+        batchId,
+        executeAtMs,
+        delaySeconds: Math.round(LIBRARY_DELETE_DELAY_MS / 1000),
+        requestIds,
+        targetPaths,
+        totalSizeBytes,
+        items: summary,
+    };
+}
+
+async function cancelScheduledLibraryDeletion(options: { batchId?: string; requestId?: number }): Promise<{ cancelledCount: number }> {
+    const targetBatchIds = new Set<string>();
+
+    if (options.batchId && scheduledLibraryDeletionBatches.has(options.batchId)) {
+        targetBatchIds.add(options.batchId);
+    } else if (options.requestId) {
+        for (const [bId, batch] of scheduledLibraryDeletionBatches.entries()) {
+            if (batch.requestIds.includes(options.requestId)) {
+                targetBatchIds.add(bId);
+            }
+        }
+        if (targetBatchIds.size === 0) {
+            const dbRows = await db
+                .select({ batchId: schema.libraryDeletionRequests.batchId })
+                .from(schema.libraryDeletionRequests)
+                .where(and(
+                    eq(schema.libraryDeletionRequests.id, options.requestId),
+                    eq(schema.libraryDeletionRequests.status, "scheduled")
+                ))
+                .limit(1);
+            if (dbRows[0]?.batchId) targetBatchIds.add(dbRows[0].batchId);
+        }
+    }
+
+    let cancelledCount = 0;
+    const now = new Date();
+
+    for (const bId of targetBatchIds) {
+        const batch = scheduledLibraryDeletionBatches.get(bId);
+        if (batch) {
+            clearTimeout(batch.timer);
+            scheduledLibraryDeletionBatches.delete(bId);
+        }
+
+        const scheduledRows = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(and(
+                eq(schema.libraryDeletionRequests.batchId, bId),
+                eq(schema.libraryDeletionRequests.status, "scheduled")
+            ));
+
+        for (const row of scheduledRows) {
+            const nextStatus = row.shareLinkId ? "pending" : "cancelled";
+            await db
+                .update(schema.libraryDeletionRequests)
+                .set({
+                    status: nextStatus,
+                    batchId: null,
+                    scheduledDeleteAt: null,
+                    approvedBy: row.shareLinkId ? null : row.approvedBy,
+                    approvedByName: row.shareLinkId ? null : row.approvedByName,
+                    updatedAt: now,
+                })
+                .where(eq(schema.libraryDeletionRequests.id, row.id));
+            cancelledCount++;
+        }
+    }
+
+    return { cancelledCount };
+}
+
+async function getValidRemovalShareByToken(token: string) {
+    if (!token || typeof token !== "string") return null;
+    const rows = await db
+        .select()
+        .from(schema.removalShareLinks)
+        .where(eq(schema.removalShareLinks.token, token.trim()))
+        .limit(1);
+
+    const share = rows[0];
+    if (!share || !share.isActive) return null;
+    if (share.expiresAt && new Date(share.expiresAt).getTime() <= Date.now()) return null;
+    return share;
+}
+
+app.get("/api/admin/library/items", requireAdmin, async (_req, res) => {
+    try {
+        const catalog = await getPhysicalLibraryCatalog();
+        res.json({
+            success: catalog.mediaManagerOnline,
+            items: catalog.items,
+            mediaManagerOnline: catalog.mediaManagerOnline,
+            error: catalog.error || null,
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, items: [], error: err.message });
+    }
+});
+
+app.post("/api/admin/library/delete", requireAdmin, async (req: any, res) => {
+    try {
+        const rawItems: any[] = Array.isArray(req.body?.items)
+            ? req.body.items
+            : Array.isArray(req.body?.targetPaths)
+            ? req.body.targetPaths.map((p: string) => ({ physicalPath: p }))
+            : req.body?.physicalPath
+            ? [req.body]
+            : [];
+
+        if (rawItems.length === 0) {
+            return res.status(400).json({ success: false, error: "Select at least one movie or show to delete" });
+        }
+
+        const catalog = await getPhysicalLibraryCatalog();
+        if (!catalog.mediaManagerOnline) {
+            return res.status(502).json({ success: false, error: catalog.error || "Media Manager offline" });
+        }
+
+        const byRelPath = new Map(catalog.items.map((it) => [it.physicalPath.toLowerCase(), it]));
+        const byJfId = new Map(catalog.items.filter((it) => it.jellyfinId).map((it) => [it.jellyfinId!, it]));
+
+        const matchedItems: PhysicalCatalogItem[] = [];
+        const seenPaths = new Set<string>();
+        const unresolved: string[] = [];
+
+        for (const reqItem of rawItems) {
+            const candRel = extractLibraryRelativeFolderFromJellyfinPath(reqItem.physicalPath || reqItem.jellyfinPath || "") || String(reqItem.physicalPath || "").trim();
+            const catalogMatch =
+                (candRel ? byRelPath.get(candRel.toLowerCase()) : undefined) ||
+                (reqItem.jellyfinId ? byJfId.get(String(reqItem.jellyfinId)) : undefined);
+
+            if (!catalogMatch) {
+                unresolved.push(reqItem.title || reqItem.physicalPath || reqItem.jellyfinId || "Unknown");
+                continue;
+            }
+            if (seenPaths.has(catalogMatch.physicalPath)) continue;
+            if (catalogMatch.scheduledRequest) {
+                return res.status(409).json({ success: false, error: `"${catalogMatch.title}" is already scheduled for deletion` });
+            }
+            seenPaths.add(catalogMatch.physicalPath);
+            matchedItems.push(catalogMatch);
+        }
+
+        if (matchedItems.length === 0) {
+            return res.status(404).json({
+                success: false,
+                error: unresolved.length > 0
+                    ? `Physical media folder not found on disk for: ${unresolved.join(", ")}`
+                    : "No matching physical library folders found",
+            });
+        }
+
+        const adminName = await resolveActorDisplayName(req.user);
+        const insertedRows = await db
+            .insert(schema.libraryDeletionRequests)
+            .values(matchedItems.map((it) => ({
+                shareLinkId: null,
+                jellyfinId: it.jellyfinId,
+                title: it.title,
+                mediaType: it.mediaType,
+                year: it.year || null,
+                tmdbId: it.tmdbId,
+                physicalPath: it.physicalPath,
+                sizeBytes: it.sizeBytes,
+                sizeStr: it.sizeStr,
+                reason: req.body?.reason ? String(req.body.reason).trim() : "Admin direct deletion",
+                status: "pending",
+                requestedBy: req.user.userId,
+                requestedByName: adminName,
+                requestedByEmail: req.user.email,
+            })))
+            .returning();
+
+        const scheduled = await scheduleLibraryDeletionBatch({
+            rows: insertedRows,
+            adminUserId: req.user.userId,
+            adminName,
+        });
+
+        res.json({
+            success: true,
+            message: `Deletion scheduled for ${scheduled.items.length} item(s). You have 10 seconds to cancel.`,
+            ...scheduled,
+        });
+    } catch (err: any) {
+        console.error("[ADMIN-LIBRARY-DELETE] Error:", err);
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get("/api/admin/library-deletions", requireAdmin, async (_req, res) => {
+    try {
+        const allRows = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .orderBy(desc(schema.libraryDeletionRequests.updatedAt))
+            .limit(200);
+
+        const shareRows = await db.select().from(schema.removalShareLinks);
+        const shareMap = new Map(shareRows.map((s) => [s.id, s]));
+
+        const enrich = (r: any) => ({
+            ...r,
+            shareTitle: r.shareLinkId ? (shareMap.get(r.shareLinkId)?.title || "Shared Removal List") : "Direct Admin Delete",
+        });
+
+        const pending = allRows.filter((r) => r.status === "pending").map(enrich);
+        const scheduled = allRows.filter((r) => r.status === "scheduled" || r.status === "deleting").map(enrich);
+        const history = allRows.filter((r) => ["deleted", "cancelled", "rejected", "failed"].includes(r.status)).slice(0, 60).map(enrich);
+        const activeBatches = Array.from(scheduledLibraryDeletionBatches.values()).map((b) => ({
+            batchId: b.batchId,
+            executeAtMs: b.executeAtMs,
+            remainingMs: Math.max(0, b.executeAtMs - Date.now()),
+            totalSizeBytes: b.totalSizeBytes,
+            items: b.itemsSummary,
+        }));
+
+        res.json({ success: true, pending, scheduled, history, activeBatches });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get("/api/admin/library-deletions/scheduled", requireAdmin, async (_req, res) => {
+    const activeBatches = Array.from(scheduledLibraryDeletionBatches.values()).map((b) => ({
+        batchId: b.batchId,
+        executeAtMs: b.executeAtMs,
+        remainingMs: Math.max(0, b.executeAtMs - Date.now()),
+        totalSizeBytes: b.totalSizeBytes,
+        items: b.itemsSummary,
+    }));
+    res.json({ success: true, activeBatches });
+});
+
+app.post("/api/admin/library-deletions/approve", requireAdmin, async (req: any, res) => {
+    try {
+        const rawIds: number[] = Array.isArray(req.body?.requestIds)
+            ? req.body.requestIds.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n) && n > 0)
+            : req.body?.requestId
+            ? [Number(req.body.requestId)]
+            : [];
+
+        if (rawIds.length === 0) {
+            return res.status(400).json({ success: false, error: "Select at least one pending request to approve" });
+        }
+
+        const pendingRows = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(and(
+                inArray(schema.libraryDeletionRequests.id, rawIds),
+                eq(schema.libraryDeletionRequests.status, "pending")
+            ));
+
+        if (pendingRows.length === 0) {
+            return res.status(404).json({ success: false, error: "No pending requests found for selection" });
+        }
+
+        const adminName = await resolveActorDisplayName(req.user);
+        const scheduled = await scheduleLibraryDeletionBatch({
+            rows: pendingRows,
+            adminUserId: req.user.userId,
+            adminName,
+        });
+
+        res.json({
+            success: true,
+            message: `Approved ${scheduled.items.length} item(s). Deleting from physical storage in 10 seconds unless cancelled.`,
+            ...scheduled,
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post("/api/admin/library-deletions/reject", requireAdmin, async (req: any, res) => {
+    try {
+        const rawIds: number[] = Array.isArray(req.body?.requestIds)
+            ? req.body.requestIds.map((x: any) => Number(x)).filter((n: number) => Number.isInteger(n) && n > 0)
+            : req.body?.requestId
+            ? [Number(req.body.requestId)]
+            : [];
+
+        if (rawIds.length === 0) {
+            return res.status(400).json({ success: false, error: "Select at least one pending request to reject" });
+        }
+
+        const adminName = await resolveActorDisplayName(req.user);
+        const updated = await db
+            .update(schema.libraryDeletionRequests)
+            .set({
+                status: "rejected",
+                approvedBy: req.user.userId,
+                approvedByName: adminName,
+                error: req.body?.reason ? String(req.body.reason).trim() : "Rejected by Admin",
+                updatedAt: new Date(),
+            })
+            .where(and(
+                inArray(schema.libraryDeletionRequests.id, rawIds),
+                eq(schema.libraryDeletionRequests.status, "pending")
+            ))
+            .returning({ id: schema.libraryDeletionRequests.id });
+
+        res.json({ success: true, rejectedCount: updated.length, message: `Rejected ${updated.length} request(s)` });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post("/api/admin/library-deletions/cancel", requireAdmin, async (req: any, res) => {
+    try {
+        const batchId = req.body?.batchId ? String(req.body.batchId).trim() : undefined;
+        const requestId = req.body?.requestId ? Number(req.body.requestId) : undefined;
+        if (!batchId && !requestId) {
+            return res.status(400).json({ success: false, error: "batchId or requestId is required" });
+        }
+
+        const result = await cancelScheduledLibraryDeletion({ batchId, requestId });
+        if (result.cancelledCount === 0) {
+            return res.status(409).json({
+                success: false,
+                error: "Countdown already completed or deletion was already cancelled",
+            });
+        }
+
+        res.json({
+            success: true,
+            cancelledCount: result.cancelledCount,
+            message: `Cancelled deletion for ${result.cancelledCount} item(s). No physical files were deleted.`,
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.get("/api/admin/removal-shares", requireAdmin, async (_req, res) => {
+    try {
+        const shares = await db
+            .select()
+            .from(schema.removalShareLinks)
+            .orderBy(desc(schema.removalShareLinks.createdAt));
+
+        const allMarks = await db
+            .select({
+                shareLinkId: schema.libraryDeletionRequests.shareLinkId,
+                status: schema.libraryDeletionRequests.status,
+            })
+            .from(schema.libraryDeletionRequests);
+
+        const statsByShare = new Map<number, { pending: number; total: number }>();
+        for (const m of allMarks) {
+            if (!m.shareLinkId) continue;
+            const st = statsByShare.get(m.shareLinkId) || { pending: 0, total: 0 };
+            st.total++;
+            if (m.status === "pending" || m.status === "scheduled") st.pending++;
+            statsByShare.set(m.shareLinkId, st);
+        }
+
+        const enriched = shares.map((s) => ({
+            ...s,
+            sharePath: `/removal-list/${s.token}`,
+            pendingCount: statsByShare.get(s.id)?.pending || 0,
+            totalMarks: statsByShare.get(s.id)?.total || 0,
+        }));
+
+        res.json({ success: true, shares: enriched });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post("/api/admin/removal-shares", requireAdmin, async (req: any, res) => {
+    try {
+        const title = String(req.body?.title || "").trim() || `Library Cleanup List (${new Date().toLocaleDateString()})`;
+        const note = req.body?.note ? String(req.body.note).trim() : null;
+        const expiresHours = req.body?.expiresHours ? Number(req.body.expiresHours) : null;
+        const expiresAt = expiresHours && expiresHours > 0 ? new Date(Date.now() + expiresHours * 3600_000) : null;
+
+        const token = randomBytes(16).toString("hex");
+        const adminName = await resolveActorDisplayName(req.user);
+
+        const inserted = await db
+            .insert(schema.removalShareLinks)
+            .values({
+                token,
+                title,
+                note,
+                createdBy: req.user.userId,
+                createdByName: adminName,
+                isActive: true,
+                expiresAt,
+            })
+            .returning();
+
+        res.json({
+            success: true,
+            share: { ...inserted[0], sharePath: `/removal-list/${token}` },
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.patch("/api/admin/removal-shares/:id", requireAdmin, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        const existing = await db.select().from(schema.removalShareLinks).where(eq(schema.removalShareLinks.id, id)).limit(1);
+        if (!existing[0]) return res.status(404).json({ success: false, error: "Share link not found" });
+
+        const nextActive = typeof req.body?.isActive === "boolean" ? req.body.isActive : !existing[0].isActive;
+        const updated = await db
+            .update(schema.removalShareLinks)
+            .set({ isActive: nextActive, updatedAt: new Date() })
+            .where(eq(schema.removalShareLinks.id, id))
+            .returning();
+
+        res.json({ success: true, share: updated[0] });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.delete("/api/admin/removal-shares/:id", requireAdmin, async (req, res) => {
+    try {
+        const id = Number(req.params.id);
+        await db.delete(schema.removalShareLinks).where(eq(schema.removalShareLinks.id, id));
+        res.json({ success: true });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+// ─── MOD SHARED REMOVAL LIST ROUTES (ONLY VIA SHARED TOKEN LINK) ───
+
+app.get("/api/removal-shares/:token/items", requireMod, async (req: any, res) => {
+    try {
+        const share = await getValidRemovalShareByToken(req.params.token);
+        if (!share) {
+            return res.status(404).json({ success: false, error: "This shared removal link is inactive or expired." });
+        }
+
+        const [catalog, marks] = await Promise.all([
+            getPhysicalLibraryCatalog(share.id),
+            db
+                .select()
+                .from(schema.libraryDeletionRequests)
+                .where(eq(schema.libraryDeletionRequests.shareLinkId, share.id))
+                .orderBy(desc(schema.libraryDeletionRequests.createdAt)),
+        ]);
+
+        res.json({
+            success: true,
+            share: {
+                id: share.id,
+                title: share.title,
+                note: share.note,
+                createdByName: share.createdByName,
+                expiresAt: share.expiresAt,
+            },
+            items: catalog.items,
+            marks,
+            mediaManagerOnline: catalog.mediaManagerOnline,
+            error: catalog.error || null,
+        });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.post("/api/removal-shares/:token/mark", requireMod, async (req: any, res) => {
+    try {
+        const share = await getValidRemovalShareByToken(req.params.token);
+        if (!share) {
+            return res.status(404).json({ success: false, error: "This shared removal link is inactive or expired." });
+        }
+
+        const physicalPath = String(req.body?.physicalPath || "").trim();
+        const reason = String(req.body?.reason || "").trim() || "Marked for removal by moderator";
+        if (!physicalPath) {
+            return res.status(400).json({ success: false, error: "physicalPath is required" });
+        }
+
+        const catalog = await getPhysicalLibraryCatalog();
+        const item = catalog.items.find((it) => it.physicalPath === physicalPath);
+        if (!item) {
+            return res.status(404).json({ success: false, error: "Media item not found in physical library" });
+        }
+
+        const existingMark = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(and(
+                eq(schema.libraryDeletionRequests.physicalPath, item.physicalPath),
+                inArray(schema.libraryDeletionRequests.status, ["pending", "scheduled", "deleting"])
+            ))
+            .limit(1);
+
+        if (existingMark[0]) {
+            return res.status(409).json({
+                success: false,
+                error: `"${item.title}" is already marked (${existingMark[0].status})`,
+            });
+        }
+
+        const actorName = await resolveActorDisplayName(req.user);
+        const inserted = await db
+            .insert(schema.libraryDeletionRequests)
+            .values({
+                shareLinkId: share.id,
+                jellyfinId: item.jellyfinId,
+                title: item.title,
+                mediaType: item.mediaType,
+                year: item.year || null,
+                tmdbId: item.tmdbId,
+                physicalPath: item.physicalPath,
+                sizeBytes: item.sizeBytes,
+                sizeStr: item.sizeStr,
+                reason,
+                status: "pending",
+                requestedBy: req.user.userId,
+                requestedByName: actorName,
+                requestedByEmail: req.user.email,
+            })
+            .returning();
+
+        res.json({ success: true, mark: inserted[0], message: `Marked "${item.title}" for Admin approval` });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
+});
+
+app.delete("/api/removal-shares/:token/mark/:requestId", requireMod, async (req: any, res) => {
+    try {
+        const share = await getValidRemovalShareByToken(req.params.token);
+        if (!share) {
+            return res.status(404).json({ success: false, error: "This shared removal link is inactive or expired." });
+        }
+
+        const requestId = Number(req.params.requestId);
+        const rows = await db
+            .select()
+            .from(schema.libraryDeletionRequests)
+            .where(and(
+                eq(schema.libraryDeletionRequests.id, requestId),
+                eq(schema.libraryDeletionRequests.shareLinkId, share.id)
+            ))
+            .limit(1);
+
+        const row = rows[0];
+        if (!row) return res.status(404).json({ success: false, error: "Marked entry not found" });
+        if (row.status !== "pending") {
+            return res.status(409).json({ success: false, error: `Cannot unmark while status is "${row.status}"` });
+        }
+        if (req.user.role !== "admin" && row.requestedBy !== req.user.userId) {
+            return res.status(403).json({ success: false, error: "You can only unmark items you marked" });
+        }
+
+        await db
+            .update(schema.libraryDeletionRequests)
+            .set({ status: "cancelled", updatedAt: new Date() })
+            .where(eq(schema.libraryDeletionRequests.id, requestId));
+
+        res.json({ success: true, message: "Removed mark" });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
     }
 });
 
@@ -2652,8 +3538,6 @@ app.get("/api/telegram-logs", requireMod, (req: any, res) => {
 
 // ─── MEDIA MANAGER & OPTIMIZER PROXY ROUTES ───
 
-const MEDIA_MANAGER_URL = process.env.MEDIA_MANAGER_URL || "http://localhost:5687";
-
 async function proxyMediaManager(res: express.Response, path: string, options: RequestInit = {}) {
     try {
         const response = await fetch(`${MEDIA_MANAGER_URL}${path}`, {
@@ -2816,8 +3700,25 @@ app.get(pageRoutes, async (req, res) => {
     res.send(getDashboardPage(user, initialView));
 });
 
+app.get("/removal-list/:token", async (req, res) => {
+    const user = await extractUserAsync(req, res);
+    if (!user) {
+        res.clearCookie("token", { path: "/" });
+        return res.redirect(`/login?redirect=${encodeURIComponent(req.originalUrl)}`);
+    }
+
+    if (user.role !== "mod" && user.role !== "admin") {
+        return res.redirect("/jellyfin");
+    }
+
+    const share = await getValidRemovalShareByToken(req.params.token);
+    res.send(getSharedRemovalPage(user, share, req.params.token));
+});
+
 app.get("/login", async (req, res) => {
-    if (await extractUserAsync(req, res)) return res.redirect("/");
+    if (await extractUserAsync(req, res)) {
+        return res.redirect(sanitizeInternalRedirect(req.query.redirect));
+    }
     res.send(getLoginPage());
 });
 
@@ -2851,6 +3752,232 @@ function extractSizeMB(text: string): number {
 }
 
 // ─── UI TEMPLATES ───
+
+function getSharedRemovalPage(user: any, share: any, token: string): string {
+    if (!share) {
+        return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Link Unavailable - CineGrab</title>
+    <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+    <div class="auth-page-container">
+        <div class="auth-glass-box" style="text-align: center; max-width: 460px;">
+            <h1 style="font-size: 20px; font-weight: 700; color: #fff; margin-bottom: 8px;">Removal Link Inactive or Expired</h1>
+            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.5; margin-bottom: 18px;">
+                This shared removal form link has been revoked, expired, or does not exist. Ask an Administrator to generate a new link.
+            </p>
+            <a href="/" class="btn-primary-action" style="display: inline-block; text-decoration: none; padding: 9px 18px;">Back to Dashboard</a>
+        </div>
+    </div>
+</body>
+</html>`;
+    }
+
+    const safeToken = JSON.stringify(token);
+    const safeUser = JSON.stringify({ id: user.userId, email: user.email, role: user.role });
+
+    return `<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>${share.title.replace(/</g, "&lt;")} - Removal Request List</title>
+    <link rel="icon" type="image/x-icon" href="/favicon.ico">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
+</head>
+<body>
+    <div style="min-height: 100vh; background: var(--bg-primary); color: var(--text-primary); padding: 24px 16px 60px;">
+        <div style="max-width: 1220px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px;">
+            <div class="studio-search-card" style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;">
+                <div>
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <span class="chip quality" style="font-size: 11px;">Shared Removal Request List</span>
+                        <span class="chip" style="font-size: 11px; background: rgba(255,255,255,0.08);">Signed in as ${String(user.email || "").replace(/</g, "&lt;")} (${String(user.role || "").toUpperCase()})</span>
+                    </div>
+                    <h1 style="font-size: 20px; font-weight: 700; margin: 8px 0 4px; color: #fff;">${String(share.title || "").replace(/</g, "&lt;")}</h1>
+                    ${share.note ? `<p style="font-size: 13px; color: var(--text-secondary); margin: 0;">${String(share.note).replace(/</g, "&lt;")}</p>` : `<p style="font-size: 12.5px; color: var(--text-secondary); margin: 0;">Select movies or TV shows below to mark them for physical library removal. An Administrator must review and approve before anything is deleted.</p>`}
+                </div>
+                <div style="display: flex; gap: 8px; align-items: center;">
+                    <button class="btn-header" onclick="loadSharedItems()">Refresh List</button>
+                    <a href="/" class="btn-header" style="text-decoration: none;">Dashboard</a>
+                </div>
+            </div>
+
+            <div class="studio-search-card" style="padding: 14px 16px; display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between;">
+                <input type="text" id="shareSearchInput" class="form-input" style="flex: 1; min-width: 240px;" placeholder="Filter movies or TV shows by title or folder..." oninput="renderSharedLibrary()">
+                <div class="jf-filter-tabs">
+                    <button type="button" class="jf-tab-btn active" data-filter="all" onclick="setShareTypeFilter('all')">All (<span id="shareCountAll">0</span>)</button>
+                    <button type="button" class="jf-tab-btn" data-filter="movie" onclick="setShareTypeFilter('movie')">Movies (<span id="shareCountMovie">0</span>)</button>
+                    <button type="button" class="jf-tab-btn" data-filter="series" onclick="setShareTypeFilter('series')">TV Shows (<span id="shareCountSeries">0</span>)</button>
+                    <button type="button" class="jf-tab-btn" data-filter="marked" onclick="setShareTypeFilter('marked')">Marked (<span id="shareCountMarked">0</span>)</button>
+                </div>
+            </div>
+
+            <div class="history-card">
+                <div class="data-table-wrap">
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Title</th>
+                                <th>Type</th>
+                                <th>Physical Folder</th>
+                                <th>Size</th>
+                                <th>Status</th>
+                                <th style="text-align: right;">Action</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sharedLibraryTableBody">
+                            <tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--text-muted);">Loading library items...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="toast-container" id="toastContainer"></div>
+    <script>
+        const SHARE_TOKEN = ${safeToken};
+        const CURRENT_USER = ${safeUser};
+        let sharedItems = [];
+        let shareFilter = 'all';
+
+        function esc(s) {
+            return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+        }
+
+        function showShareToast(msg, type = 'info') {
+            const c = document.getElementById('toastContainer');
+            if (!c) return;
+            const el = document.createElement('div');
+            el.className = 'toast toast-' + type;
+            el.textContent = msg;
+            c.appendChild(el);
+            setTimeout(() => el.remove(), 3500);
+        }
+
+        function setShareTypeFilter(f) {
+            shareFilter = f;
+            document.querySelectorAll('.jf-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.filter === f));
+            renderSharedLibrary();
+        }
+
+        async function loadSharedItems() {
+            const tbody = document.getElementById('sharedLibraryTableBody');
+            try {
+                const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/items', { credentials: 'include' });
+                const data = await res.json();
+                if (!res.ok || !data.success) {
+                    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--accent-rose);">' + esc(data.error || 'Failed to load items') + '</td></tr>';
+                    return;
+                }
+                sharedItems = data.items || [];
+                document.getElementById('shareCountAll').textContent = sharedItems.length;
+                document.getElementById('shareCountMovie').textContent = sharedItems.filter(x => x.mediaType === 'movie').length;
+                document.getElementById('shareCountSeries').textContent = sharedItems.filter(x => x.mediaType === 'series').length;
+                document.getElementById('shareCountMarked').textContent = sharedItems.filter(x => x.pendingRequest || x.scheduledRequest).length;
+                renderSharedLibrary();
+            } catch (err) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 30px; color: var(--accent-rose);">' + esc(err.message) + '</td></tr>';
+            }
+        }
+
+        function renderSharedLibrary() {
+            const tbody = document.getElementById('sharedLibraryTableBody');
+            const q = (document.getElementById('shareSearchInput')?.value || '').trim().toLowerCase();
+            const list = sharedItems.filter(it => {
+                if (shareFilter === 'movie' && it.mediaType !== 'movie') return false;
+                if (shareFilter === 'series' && it.mediaType !== 'series') return false;
+                if (shareFilter === 'marked' && !it.pendingRequest && !it.scheduledRequest) return false;
+                if (q && !(it.title || '').toLowerCase().includes(q) && !(it.physicalPath || '').toLowerCase().includes(q)) return false;
+                return true;
+            });
+
+            if (list.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align:center; padding: 28px; color: var(--text-muted);">No matching library items found.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = list.map((it) => {
+                const origIdx = sharedItems.indexOf(it);
+                const reqObj = it.scheduledRequest || it.pendingRequest;
+                const statusBadge = it.scheduledRequest
+                    ? '<span class="status-badge failed">Scheduled (Admin Deleting)</span>'
+                    : it.pendingRequest
+                    ? '<span class="status-badge paused">Marked: Awaiting Admin</span>'
+                    : '<span style="color: var(--text-muted); font-size: 12px;">In Library</span>';
+
+                let actionHtml = '';
+                if (!reqObj) {
+                    actionHtml = '<div style="display:inline-flex; gap:6px; align-items:center;">'
+                        + '<input type="text" class="form-input" id="reason_' + origIdx + '" placeholder="Reason (optional)" style="width:155px; padding:4px 8px; font-size:11.5px;">'
+                        + '<button class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding:5px 10px;" onclick="markItemForRemoval(' + origIdx + ')">Mark to Remove</button>'
+                        + '</div>';
+                } else if (it.pendingRequest && (CURRENT_USER.role === 'admin' || it.pendingRequest.requestedBy === CURRENT_USER.id)) {
+                    actionHtml = '<button class="btn-header" onclick="unmarkItem(' + it.pendingRequest.id + ')" style="padding:5px 10px;">Unmark</button>';
+                } else {
+                    actionHtml = '<span style="font-size:11.5px; color: var(--text-muted);">Locked</span>';
+                }
+
+                return '<tr>'
+                    + '<td><div style="font-weight:600; color:#fff;">' + esc(it.title) + (it.year ? ' <span style="color:var(--text-muted);font-weight:400;">(' + esc(it.year) + ')</span>' : '') + '</div>'
+                    + (it.pendingRequest?.reason ? '<div style="font-size:11px; color: var(--text-secondary); margin-top:2px;">Note: ' + esc(it.pendingRequest.reason) + ' — by ' + esc(it.pendingRequest.requestedByName || 'Mod') + '</div>' : '')
+                    + '</td>'
+                    + '<td><span class="chip ' + (it.mediaType === 'movie' ? 'quality' : 'best') + '">' + (it.mediaType === 'movie' ? 'Movie' : 'TV Show') + '</span></td>'
+                    + '<td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">' + esc(it.physicalPath) + '</td>'
+                    + '<td class="tabular-nums">' + esc(it.sizeStr) + '</td>'
+                    + '<td>' + statusBadge + '</td>'
+                    + '<td style="text-align:right; white-space:nowrap;">' + actionHtml + '</td>'
+                    + '</tr>';
+            }).join('');
+        }
+
+        async function markItemForRemoval(origIdx) {
+            const item = sharedItems[origIdx];
+            if (!item) return;
+            const physicalPath = item.physicalPath;
+            const reason = document.getElementById('reason_' + origIdx)?.value?.trim() || '';
+            const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ physicalPath, reason })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showShareToast(data.message || 'Marked for Admin approval', 'success');
+                loadSharedItems();
+            } else {
+                showShareToast(data.error || 'Failed to mark item', 'error');
+            }
+        }
+
+        async function unmarkItem(requestId) {
+            const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark/' + requestId, {
+                method: 'DELETE',
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (data.success) {
+                showShareToast('Mark removed', 'info');
+                loadSharedItems();
+            } else {
+                showShareToast(data.error || 'Failed to unmark', 'error');
+            }
+        }
+
+        loadSharedItems();
+    </script>
+</body>
+</html>`;
+}
 
 function getLoginPage(): string {
     return `<!DOCTYPE html>
@@ -3927,6 +5054,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             <span>Scraper Sources Pipeline</span>
                             <span class="tab-badge" id="adminSourcesCountBadge" style="background: rgba(56, 139, 253, 0.2); color: #58a6ff;">3</span>
                         </button>
+                        <button type="button" class="jf-tab-btn" id="adminTabLibrary" onclick="switchAdminSubTab('library')">
+                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+                            <span>Physical Cleanup &amp; Removal Links</span>
+                            <span class="tab-badge" id="adminPendingDeletionsBadge" style="background: rgba(244, 63, 94, 0.2); color: #fb7185;">0</span>
+                        </button>
                     </div>
 
                     <!-- SUB-SECTION 1: USER MANAGEMENT -->
@@ -4052,11 +5184,133 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             </div>
                         </div>
                     </div>
+
+                    <!-- SUB-SECTION 3: PHYSICAL LIBRARY CLEANUP & MOD REMOVAL SHARE LINKS -->
+                    <div id="adminSectionLibrary" style="display: none;">
+                        <div class="studio-search-card">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 8px;">
+                                <div>
+                                    <h2 style="font-size: 15px; margin: 0;">Shareable Removal Request Form / List Link</h2>
+                                    <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
+                                        Generate a link to share with Moderators so they can mark Movies &amp; TV Shows for cleanup. Only Admin can approve and delete files.
+                                    </p>
+                                </div>
+                                <span class="chip best" style="font-size: 11px;">Admin Only</span>
+                            </div>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; align-items: end;">
+                                <div>
+                                    <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">List Title</label>
+                                    <input type="text" id="adminShareTitle" class="form-input" placeholder="e.g. Monthly Storage Cleanup">
+                                </div>
+                                <div>
+                                    <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Instructions for Mods (optional)</label>
+                                    <input type="text" id="adminShareNote" class="form-input" placeholder="Mark duplicate or watched shows">
+                                </div>
+                                <div>
+                                    <label style="font-size: 11px; color: var(--text-muted); display: block; margin-bottom: 4px;">Expiry (Hours, blank = never)</label>
+                                    <input type="number" id="adminShareExpiryHours" class="form-input" min="1" placeholder="e.g. 72">
+                                </div>
+                                <div>
+                                    <button type="button" class="btn-primary-action" onclick="createRemovalShareLink()" style="width: 100%; padding: 8px 14px; font-size: 12.5px;">Create Share Link</button>
+                                </div>
+                            </div>
+                            <div id="adminSharesListWrap" style="margin-top: 14px;"></div>
+                        </div>
+
+                        <div class="history-card">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+                                <div>
+                                    <h2 style="font-size: 15px; margin: 0;">Mod Removal Requests (Awaiting Approval)</h2>
+                                    <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Approving gives a confirmation prompt plus a 10-second cancellation timer before physical disk deletion.</p>
+                                </div>
+                                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                    <button type="button" class="btn-header" onclick="approveSelectedDeletionRequests()" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35);">Approve &amp; Delete Selected</button>
+                                    <button type="button" class="btn-header" onclick="rejectSelectedDeletionRequests()">Reject Selected</button>
+                                    <button type="button" class="btn-header" onclick="loadAdminLibraryCleanup()">Refresh</button>
+                                </div>
+                            </div>
+                            <div class="data-table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width:32px;"><input type="checkbox" id="chkAllPendingDel" onchange="toggleAllPendingDeletionCheckboxes(this.checked)"></th>
+                                            <th>Title</th>
+                                            <th>Type</th>
+                                            <th>Physical Folder</th>
+                                            <th>Size</th>
+                                            <th>Marked By / Reason</th>
+                                            <th style="text-align:right;">Actions</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="adminPendingDeletionsBody">
+                                        <tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">No pending requests</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="history-card">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; flex-wrap: wrap; gap: 10px;">
+                                <div>
+                                    <h2 style="font-size: 15px; margin: 0;">Physical Media Folders on Disk</h2>
+                                    <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Browse physical Movie &amp; TV Show folders stored on disk and permanently delete selected entries.</p>
+                                </div>
+                                <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                                    <input type="text" id="adminPhysicalSearch" class="form-input" style="width: 220px; padding: 5px 10px; font-size: 12px;" placeholder="Filter folders..." oninput="renderAdminPhysicalLibraryTable()">
+                                    <button type="button" class="btn-header" onclick="deleteSelectedPhysicalItems()" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35);">Delete Selected</button>
+                                </div>
+                            </div>
+                            <div class="data-table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th style="width:32px;"><input type="checkbox" id="chkAllPhysItems" onchange="toggleAllPhysicalItemCheckboxes(this.checked)"></th>
+                                            <th>Title</th>
+                                            <th>Type</th>
+                                            <th>Physical Path</th>
+                                            <th>Size</th>
+                                            <th style="text-align:right;">Action</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="adminPhysicalLibraryBody">
+                                        <tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">Loading physical library...</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+
+                        <div class="history-card">
+                            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px;">
+                                <h2 style="font-size: 15px; margin: 0;">Recent Deletion Audit History</h2>
+                            </div>
+                            <div class="data-table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Title</th>
+                                            <th>Physical Path</th>
+                                            <th>Freed / Size</th>
+                                            <th>Status</th>
+                                            <th>Approved / Requested</th>
+                                            <th>When</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="adminDeletionHistoryBody">
+                                        <tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">No history yet</td></tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
                 </div>
 
             </section>` : ""}
         </main>
     </div>
+
+    ${isAdmin ? `
+    <div id="libraryDeletionCountdownHost" class="lib-del-countdown-host hidden"></div>
+    ` : ""}
 
     <!-- Trailer Popup Modal -->
     <div id="trailerModal" class="trailer-modal-backdrop" onclick="handleTrailerBackdropClick(event)">

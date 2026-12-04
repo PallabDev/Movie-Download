@@ -132,6 +132,53 @@ try {
         CREATE UNIQUE INDEX IF NOT EXISTS ott_releases_tmdb_type_idx ON ott_releases (tmdb_id, media_type);
         CREATE INDEX IF NOT EXISTS requested_media_flick_id_idx ON requested_media (flick_request_id);
         CREATE INDEX IF NOT EXISTS downloads_flick_id_idx ON downloads (flick_request_id);
+        CREATE TABLE IF NOT EXISTS removal_share_links (
+            id SERIAL PRIMARY KEY,
+            token VARCHAR(64) NOT NULL UNIQUE,
+            title VARCHAR(255) NOT NULL,
+            note TEXT,
+            created_by INTEGER NOT NULL,
+            created_by_name VARCHAR(255),
+            is_active BOOLEAN NOT NULL DEFAULT TRUE,
+            expires_at TIMESTAMP,
+            created_at TIMESTAMP DEFAULT NOW() NOT NULL,
+            updated_at TIMESTAMP DEFAULT NOW() NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS library_deletion_requests (
+            id SERIAL PRIMARY KEY,
+            share_link_id INTEGER,
+            jellyfin_id VARCHAR(120),
+            title VARCHAR(500) NOT NULL,
+            media_type VARCHAR(20) NOT NULL DEFAULT 'movie',
+            year VARCHAR(10),
+            tmdb_id INTEGER,
+            physical_path TEXT NOT NULL,
+            size_bytes BIGINT DEFAULT 0,
+            size_str VARCHAR(50),
+            reason TEXT,
+            status VARCHAR(30) NOT NULL DEFAULT 'pending',
+            requested_by INTEGER,
+            requested_by_name VARCHAR(255),
+            requested_by_email VARCHAR(255),
+            approved_by INTEGER,
+            approved_by_name VARCHAR(255),
+            batch_id VARCHAR(64),
+            scheduled_delete_at TIMESTAMP,
+            deleted_at TIMESTAMP,
+            freed_bytes BIGINT DEFAULT 0,
+            error TEXT,
+            created_at TIMESTAMP DEFAULT NOW() NOT NULL,
+            updated_at TIMESTAMP DEFAULT NOW() NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS library_del_status_idx ON library_deletion_requests (status);
+        CREATE INDEX IF NOT EXISTS library_del_share_idx ON library_deletion_requests (share_link_id);
+        -- Recover any orphaned scheduled deletions across server restart safely without silent deletion
+        UPDATE library_deletion_requests
+        SET status = CASE WHEN share_link_id IS NOT NULL THEN 'pending' ELSE 'cancelled' END,
+            batch_id = NULL,
+            scheduled_delete_at = NULL,
+            updated_at = NOW()
+        WHERE status IN ('scheduled', 'deleting');
     `);
     console.log("[INIT] Database tables ready");
 } catch (err) {

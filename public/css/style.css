@@ -5437,6 +5437,116 @@ h1, h2, h3, h4, h5, h6 {
     padding: 10px 12px;
 }
 
+.jf-card-delete-btn {
+    position: absolute;
+    top: 6px;
+    left: 6px;
+    z-index: 4;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background: rgba(15, 23, 42, 0.88);
+    border: 1px solid rgba(244, 63, 94, 0.45);
+    color: #fb7185;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    opacity: 0.9;
+    transition: transform 0.15s ease, background 0.15s ease, opacity 0.15s ease;
+}
+
+.jf-card-delete-btn:hover {
+    background: #e11d48;
+    border-color: #fb7185;
+    color: #fff;
+    opacity: 1;
+    transform: scale(1.06);
+}
+
+.lib-del-confirm-list {
+    max-height: 210px;
+    overflow-y: auto;
+    margin: 12px 0 4px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.25);
+    padding: 8px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    text-align: left;
+}
+
+.lib-del-confirm-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    font-size: 12px;
+}
+
+.lib-del-confirm-item:last-child {
+    border-bottom: none;
+    padding-bottom: 0;
+}
+
+.lib-del-countdown-host {
+    position: fixed;
+    bottom: 20px;
+    right: 20px;
+    z-index: 9500;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-width: 430px;
+    width: calc(100vw - 32px);
+}
+
+.lib-del-countdown-host.hidden {
+    display: none;
+}
+
+.lib-del-countdown-card {
+    background: rgba(17, 24, 39, 0.96);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(244, 63, 94, 0.55);
+    border-radius: 12px;
+    padding: 14px 16px;
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
+    color: #fff;
+}
+
+.lib-del-countdown-bar-track {
+    width: 100%;
+    height: 5px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.12);
+    overflow: hidden;
+    margin: 10px 0;
+}
+
+.lib-del-countdown-bar-fill {
+    height: 100%;
+    background: linear-gradient(90deg, #f43f5e, #fb923c);
+    transition: width 0.1s linear;
+}
+
+.admin-share-card {
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px 12px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 8px;
+}
+
 
 
 

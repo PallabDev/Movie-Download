@@ -465,6 +465,7 @@ function switchView(viewName, updateHistory = true) {
     if (viewName === 'admin') {
         loadAdminUsers();
         loadAdminSources();
+        loadAdminLibraryCleanup();
     }
 
     document.getElementById('appSidebar')?.classList.remove('open');
@@ -2794,6 +2795,7 @@ function setJellyfinFilter(filter) {
 
 function renderJellyfinMediaCardHtml(item) {
     const isSeries = item.Type === 'Series';
+    const isAdmin = state.user?.role === 'admin';
     const year = item.ProductionYear || item.Year || (item.PremiereDate ? new Date(item.PremiereDate).getFullYear() : '');
     const rating = item.CommunityRating ? Number(item.CommunityRating).toFixed(1) : null;
     const posterUrl = `/api/jellyfin/image/${item.Id}`;
@@ -2806,9 +2808,16 @@ function renderJellyfinMediaCardHtml(item) {
         subMeta = `<span class="chip quality">Movie</span>`;
     }
 
+    const adminDeleteBtn = isAdmin ? `
+        <button type="button" class="jf-card-delete-btn" onclick="deleteJellyfinCardFromDisk('${escapeHtml(item.Id)}', event)" title="Delete ${isSeries ? 'TV Show' : 'Movie'} from Physical Disk">
+            <svg class="tabler-icon" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+        </button>
+    ` : '';
+
     return `
         <div class="jf-movie-card ${isSeries ? 'series-card' : 'movie-card'}" title="${escapeHtml(item.Name)}${year ? ` (${year})` : ''}" onclick="window.open('https://movie.pallabdev.in', '_blank')">
             <div class="jf-movie-poster-wrap">
+                ${adminDeleteBtn}
                 <img class="jf-movie-poster" 
                      src="${posterUrl}" 
                      alt="${escapeHtml(item.Name)}" 
@@ -3467,16 +3476,22 @@ async function deleteAdminUser(id) {
 let adminSourcesList = [];
 
 function switchAdminSubTab(tab) {
-    const isUsers = tab === 'users';
-    document.getElementById('adminTabUsers')?.classList.toggle('active', isUsers);
-    document.getElementById('adminTabSources')?.classList.toggle('active', !isUsers);
+    const activeTab = tab === 'sources' ? 'sources' : (tab === 'library' ? 'library' : 'users');
+    document.getElementById('adminTabUsers')?.classList.toggle('active', activeTab === 'users');
+    document.getElementById('adminTabSources')?.classList.toggle('active', activeTab === 'sources');
+    document.getElementById('adminTabLibrary')?.classList.toggle('active', activeTab === 'library');
+
     const secUsers = document.getElementById('adminSectionUsers');
     const secSources = document.getElementById('adminSectionSources');
-    if (secUsers) secUsers.style.display = isUsers ? 'block' : 'none';
-    if (secSources) secSources.style.display = isUsers ? 'none' : 'block';
+    const secLibrary = document.getElementById('adminSectionLibrary');
+    if (secUsers) secUsers.style.display = activeTab === 'users' ? 'block' : 'none';
+    if (secSources) secSources.style.display = activeTab === 'sources' ? 'block' : 'none';
+    if (secLibrary) secLibrary.style.display = activeTab === 'library' ? 'block' : 'none';
 
-    if (!isUsers) {
+    if (activeTab === 'sources') {
         loadAdminSources();
+    } else if (activeTab === 'library') {
+        loadAdminLibraryCleanup();
     } else {
         loadAdminUsers();
     }
@@ -3753,6 +3768,632 @@ async function deleteAdminSource(id) {
     } catch (err) {
         showToast(err.message, 'error');
     }
+}
+
+// ==========================================================================
+// ADMIN PHYSICAL LIBRARY CLEANUP, MOD SHARE LINKS & 10s CANCELLATION TIMER
+// ==========================================================================
+let adminSharesList = [];
+let adminPendingDeletions = [];
+let adminPhysicalLibraryItems = [];
+let adminDeletionHistory = [];
+const activeScheduledBatchesMap = new Map();
+let deletionCountdownTickTimer = null;
+
+function formatBytesHuman(bytes) {
+    const n = Number(bytes || 0);
+    if (!n || n <= 0) return '0 B';
+    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+    let idx = 0;
+    let val = n;
+    while (val >= 1024 && idx < units.length - 1) {
+        val /= 1024;
+        idx++;
+    }
+    return `${val.toFixed(2)} ${units[idx]}`;
+}
+
+function showPhysicalDeletionConfirmModal({
+    title = 'Confirm Permanent Disk Deletion',
+    subtitle = 'This will permanently delete the entire Movie/TV Show folder from disk storage and refresh Jellyfin.',
+    confirmLabel = 'Confirm & Start 10s Timer',
+    items = []
+} = {}) {
+    return new Promise((resolve) => {
+        const existing = document.getElementById('appPhysicalDeleteModal');
+        if (existing) existing.remove();
+
+        const totalBytes = items.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+        const rowsHtml = items.map(it => `
+            <div class="lib-del-confirm-item">
+                <div>
+                    <div style="font-weight: 600; color: #fff;">${escapeHtml(it.title)}</div>
+                    <div style="font-family: monospace; font-size: 11px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(it.physicalPath || 'Unknown path')}</div>
+                </div>
+                <div style="text-align: right; white-space: nowrap;">
+                    <span class="chip ${it.mediaType === 'series' ? 'best' : 'quality'}" style="font-size: 10px;">${it.mediaType === 'series' ? 'TV Show' : 'Movie'}</span>
+                    <div style="font-size: 11px; color: var(--text-secondary); margin-top: 3px;">${escapeHtml(it.sizeStr || formatBytesHuman(it.sizeBytes))}</div>
+                </div>
+            </div>
+        `).join('');
+
+        const backdrop = document.createElement('div');
+        backdrop.id = 'appPhysicalDeleteModal';
+        backdrop.className = 'modal-backdrop';
+        backdrop.innerHTML = `
+            <div class="modal-card" style="max-width: 540px;" role="dialog" aria-modal="true">
+                <div class="modal-icon-badge danger">
+                    <svg class="tabler-icon" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+                </div>
+                <div class="modal-title">${escapeHtml(title)}</div>
+                <div class="modal-message">${escapeHtml(subtitle)}</div>
+                <div class="lib-del-confirm-list">${rowsHtml}</div>
+                <div style="font-size: 12px; color: #fca5a5; margin: 10px 0 6px; padding: 8px 10px; border-radius: 8px; background: rgba(244, 63, 94, 0.12); border: 1px solid rgba(244, 63, 94, 0.25);">
+                    <strong>${items.length} item(s)</strong> (${escapeHtml(formatBytesHuman(totalBytes))}) will enter a <strong>10-second cancellation window</strong> before files are deleted from disk.
+                </div>
+                <div class="modal-actions">
+                    <button type="button" class="btn-modal-cancel" id="btnPhysDelCancel">Cancel</button>
+                    <button type="button" class="btn-modal-confirm danger" id="btnPhysDelConfirm">${escapeHtml(confirmLabel)}</button>
+                </div>
+            </div>
+        `;
+        document.body.appendChild(backdrop);
+
+        requestAnimationFrame(() => {
+            backdrop.classList.add('active');
+            document.getElementById('btnPhysDelConfirm')?.focus();
+        });
+
+        const cleanup = (ok) => {
+            backdrop.classList.remove('active');
+            window.removeEventListener('keydown', onKey);
+            setTimeout(() => backdrop.remove(), 200);
+            resolve(ok);
+        };
+        const onKey = (e) => {
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                cleanup(false);
+            }
+        };
+        window.addEventListener('keydown', onKey);
+        document.getElementById('btnPhysDelCancel')?.addEventListener('click', () => cleanup(false));
+        document.getElementById('btnPhysDelConfirm')?.addEventListener('click', () => cleanup(true));
+        backdrop.addEventListener('click', (e) => {
+            if (e.target === backdrop) cleanup(false);
+        });
+    });
+}
+
+function registerScheduledDeletionBatch(batch) {
+    if (!batch || !batch.batchId) return;
+    const executeAtMs = batch.executeAtMs || (Date.now() + Number(batch.remainingMs || 10000));
+    activeScheduledBatchesMap.set(batch.batchId, {
+        ...batch,
+        executeAtMs,
+        totalDurationMs: 10000,
+        cancelling: false,
+        finalizing: false
+    });
+    renderScheduledDeletionCountdownBanner();
+    ensureDeletionCountdownTicker();
+}
+
+function ensureDeletionCountdownTicker() {
+    if (deletionCountdownTickTimer) return;
+    deletionCountdownTickTimer = setInterval(() => {
+        if (activeScheduledBatchesMap.size === 0) {
+            clearInterval(deletionCountdownTickTimer);
+            deletionCountdownTickTimer = null;
+            renderScheduledDeletionCountdownBanner();
+            return;
+        }
+        renderScheduledDeletionCountdownBanner();
+    }, 100);
+}
+
+function renderScheduledDeletionCountdownBanner() {
+    const host = document.getElementById('libraryDeletionCountdownHost');
+    if (!host) return;
+
+    const batches = Array.from(activeScheduledBatchesMap.values());
+    if (batches.length === 0) {
+        host.classList.add('hidden');
+        host.innerHTML = '';
+        return;
+    }
+
+    host.classList.remove('hidden');
+    const now = Date.now();
+    const expiredBatchIds = [];
+
+    host.innerHTML = batches.map(b => {
+        const remMs = Math.max(0, b.executeAtMs - now);
+        const remSec = Math.ceil(remMs / 1000);
+        const pct = Math.max(0, Math.min(100, (remMs / (b.totalDurationMs || 10000)) * 100));
+        const itemCount = (b.items || []).length;
+        const label = itemCount === 1
+            ? `"${b.items[0].title}"`
+            : `${itemCount} library items (${formatBytesHuman(b.totalSizeBytes)})`;
+
+        if (remMs <= 0 && !b.finalizing) {
+            b.finalizing = true;
+            expiredBatchIds.push(b.batchId);
+        }
+
+        return `
+            <div class="lib-del-countdown-card">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+                    <div>
+                        <div style="font-size: 13px; font-weight: 700; color: #fff;">
+                            ${remMs > 0 ? `Deleting ${escapeHtml(label)} in ${remSec}s...` : `Deleting ${escapeHtml(label)} from disk...`}
+                        </div>
+                        <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
+                            ${(b.items || []).slice(0, 2).map(x => escapeHtml(x.physicalPath)).join(', ')}${itemCount > 2 ? ` +${itemCount - 2} more` : ''}
+                        </div>
+                    </div>
+                    <span class="chip" style="background: rgba(244,63,94,0.2); color: #fda4af; font-weight: 700;">${remSec}s</span>
+                </div>
+                <div class="lib-del-countdown-bar-track">
+                    <div class="lib-del-countdown-bar-fill" style="width: ${pct.toFixed(1)}%;"></div>
+                </div>
+                <div style="display: flex; justify-content: flex-end; gap: 8px;">
+                    ${remMs > 0 ? `
+                        <button type="button" class="btn-header" onclick="cancelScheduledLibraryBatch('${escapeHtml(b.batchId)}')" ${b.cancelling ? 'disabled' : ''} style="background: #fff; color: #111827; font-weight: 700; padding: 5px 14px;">
+                            ${b.cancelling ? 'Cancelling...' : `Cancel Deletion (${remSec}s)`}
+                        </button>
+                    ` : `<span style="font-size: 11.5px; color: var(--text-muted);">Executing disk cleanup...</span>`}
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    for (const bId of expiredBatchIds) {
+        setTimeout(() => finalizeExpiredDeletionBatch(bId), 700);
+    }
+}
+
+async function finalizeExpiredDeletionBatch(batchId) {
+    activeScheduledBatchesMap.delete(batchId);
+    renderScheduledDeletionCountdownBanner();
+    showToast('Physical library deletion executed; refreshing library...', 'info');
+    setTimeout(() => {
+        if (state.currentView === 'jellyfin') {
+            loadJellyfinStats();
+            loadJellyfinLibrary(true);
+        }
+        if (state.currentView === 'admin') {
+            loadAdminLibraryCleanup();
+        }
+    }, 600);
+}
+
+async function cancelScheduledLibraryBatch(batchId) {
+    const batch = activeScheduledBatchesMap.get(batchId);
+    if (batch) {
+        batch.cancelling = true;
+        renderScheduledDeletionCountdownBanner();
+    }
+
+    try {
+        const res = await fetch('/api/admin/library-deletions/cancel', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ batchId })
+        });
+        const data = await res.json();
+        activeScheduledBatchesMap.delete(batchId);
+        renderScheduledDeletionCountdownBanner();
+
+        if (data.success) {
+            showToast(data.message || 'Deletion cancelled before files were touched', 'success');
+        } else {
+            showToast(data.error || 'Could not cancel deletion', 'error');
+        }
+        if (state.currentView === 'admin') {
+            loadAdminLibraryCleanup();
+        }
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+async function resumeScheduledLibraryDeletions() {
+    if (state.user?.role !== 'admin') return;
+    try {
+        const res = await fetch('/api/admin/library-deletions/scheduled', { credentials: 'include' });
+        const data = await res.json();
+        if (data.success && Array.isArray(data.activeBatches)) {
+            for (const b of data.activeBatches) {
+                if (b.remainingMs > 0) {
+                    registerScheduledDeletionBatch(b);
+                }
+            }
+        }
+    } catch {}
+}
+
+async function deleteJellyfinCardFromDisk(jellyfinId, event) {
+    if (event) {
+        event.stopPropagation();
+        event.preventDefault();
+    }
+    if (state.user?.role !== 'admin') return;
+
+    const jfItem = cachedJellyfinMedia.all.find(x => String(x.Id) === String(jellyfinId));
+    if (!jfItem) return;
+
+    showToast('Resolving physical path on disk...', 'info');
+    try {
+        const res = await fetch('/api/admin/library/items', { credentials: 'include' });
+        const data = await res.json();
+        const catalogItems = data.items || [];
+        const match = catalogItems.find(it => it.jellyfinId === jellyfinId)
+            || catalogItems.find(it => jfItem.Path && jfItem.Path.replace(/\\/g, '/').toLowerCase().includes(`/${it.physicalPath.toLowerCase()}`));
+
+        if (!match) {
+            showToast(`Could not locate physical folder on disk for "${jfItem.Name}"`, 'error');
+            return;
+        }
+
+        const confirmed = await showPhysicalDeletionConfirmModal({
+            title: `Delete "${match.title}" from Physical Disk?`,
+            subtitle: `This permanently deletes the entire ${match.mediaType === 'series' ? 'TV Show' : 'Movie'} folder from storage and refreshes Jellyfin.`,
+            confirmLabel: 'Confirm Delete (10s Timer)',
+            items: [match]
+        });
+        if (!confirmed) return;
+
+        const delRes = await fetch('/api/admin/library/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ items: [{ physicalPath: match.physicalPath, jellyfinId: match.jellyfinId }] })
+        });
+        const delData = await delRes.json();
+        if (delData.success) {
+            registerScheduledDeletionBatch(delData);
+        } else {
+            showToast(delData.error || 'Failed to schedule physical deletion', 'error');
+        }
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+async function loadAdminLibraryCleanup() {
+    if (state.user?.role !== 'admin') return;
+    try {
+        const [sharesRes, deletionsRes, physRes] = await Promise.all([
+            fetch('/api/admin/removal-shares', { credentials: 'include' }).then(r => r.json()).catch(() => ({ shares: [] })),
+            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], scheduled: [], history: [], activeBatches: [] })),
+            fetch('/api/admin/library/items', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] }))
+        ]);
+
+        adminSharesList = sharesRes.shares || [];
+        adminPendingDeletions = deletionsRes.pending || [];
+        adminDeletionHistory = deletionsRes.history || [];
+        adminPhysicalLibraryItems = physRes.items || [];
+
+        const badge = document.getElementById('adminPendingDeletionsBadge');
+        if (badge) badge.textContent = String(adminPendingDeletions.length);
+
+        for (const b of deletionsRes.activeBatches || []) {
+            if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
+        }
+
+        renderAdminSharesList();
+        renderAdminPendingDeletionsTable();
+        renderAdminPhysicalLibraryTable(physRes.error);
+        renderAdminDeletionHistoryTable();
+    } catch (err) {
+        showToast(`Failed to load cleanup panel: ${err.message}`, 'error');
+    }
+}
+
+function renderAdminSharesList() {
+    const wrap = document.getElementById('adminSharesListWrap');
+    if (!wrap) return;
+    if (adminSharesList.length === 0) {
+        wrap.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); padding: 8px 0;">No share links created yet. Create one above to share with Moderators.</div>`;
+        return;
+    }
+
+    wrap.innerHTML = adminSharesList.map(s => {
+        const fullUrl = `${window.location.origin}${s.sharePath}`;
+        const statusChip = s.isActive
+            ? `<span class="status-badge completed" style="font-size: 10.5px;">Active</span>`
+            : `<span class="status-badge failed" style="font-size: 10.5px;">Revoked</span>`;
+        return `
+            <div class="admin-share-card">
+                <div style="min-width: 240px; flex: 1;">
+                    <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                        <strong style="color: #fff; font-size: 13px;">${escapeHtml(s.title)}</strong>
+                        ${statusChip}
+                        <span class="chip" style="font-size: 10.5px;">${s.pendingCount || 0} pending / ${s.totalMarks || 0} marks</span>
+                    </div>
+                    <div style="font-family: monospace; font-size: 11px; color: var(--text-secondary); margin-top: 4px; word-break: break-all;">${escapeHtml(fullUrl)}</div>
+                </div>
+                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" class="btn-header" onclick="copyRemovalShareUrl('${escapeHtml(s.sharePath)}')" style="padding: 4px 10px; font-size: 11.5px;">Copy Link</button>
+                    <a href="${escapeHtml(s.sharePath)}" target="_blank" class="btn-header" style="padding: 4px 10px; font-size: 11.5px; text-decoration: none;">Open</a>
+                    <button type="button" class="btn-header" onclick="toggleRemovalShareActive(${s.id}, ${!s.isActive})" style="padding: 4px 10px; font-size: 11.5px;">${s.isActive ? 'Revoke' : 'Activate'}</button>
+                    <button type="button" class="btn-header" onclick="deleteRemovalShare(${s.id})" style="color: var(--accent-rose); padding: 4px 10px; font-size: 11.5px;">Delete</button>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function createRemovalShareLink() {
+    const title = document.getElementById('adminShareTitle')?.value?.trim() || '';
+    const note = document.getElementById('adminShareNote')?.value?.trim() || '';
+    const expiresHoursRaw = document.getElementById('adminShareExpiryHours')?.value?.trim() || '';
+    const expiresHours = expiresHoursRaw ? Number(expiresHoursRaw) : undefined;
+
+    try {
+        const res = await fetch('/api/admin/removal-shares', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ title, note, expiresHours })
+        });
+        const data = await res.json();
+        if (data.success) {
+            const fullUrl = `${window.location.origin}${data.share.sharePath}`;
+            try { await navigator.clipboard.writeText(fullUrl); showToast('Share link created & copied to clipboard!', 'success'); }
+            catch { showToast('Share link created!', 'success'); }
+            if (document.getElementById('adminShareTitle')) document.getElementById('adminShareTitle').value = '';
+            if (document.getElementById('adminShareNote')) document.getElementById('adminShareNote').value = '';
+            loadAdminLibraryCleanup();
+        } else {
+            showToast(data.error || 'Failed to create share link', 'error');
+        }
+    } catch (err) {
+        showToast(err.message, 'error');
+    }
+}
+
+async function copyRemovalShareUrl(sharePath) {
+    const fullUrl = `${window.location.origin}${sharePath}`;
+    try {
+        await navigator.clipboard.writeText(fullUrl);
+        showToast('Removal form link copied to clipboard', 'success');
+    } catch {
+        showToast(fullUrl, 'info');
+    }
+}
+
+async function toggleRemovalShareActive(id, isActive) {
+    const res = await fetch(`/api/admin/removal-shares/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ isActive })
+    });
+    const data = await res.json();
+    if (data.success) {
+        showToast(isActive ? 'Share link activated' : 'Share link revoked', 'info');
+        loadAdminLibraryCleanup();
+    } else {
+        showToast(data.error || 'Failed to update share link', 'error');
+    }
+}
+
+async function deleteRemovalShare(id) {
+    const confirmed = await showConfirmModal({
+        title: 'Delete Share Link',
+        message: 'Delete this share link? Mods will no longer be able to open it.',
+        confirmText: 'Delete Link',
+        type: 'danger'
+    });
+    if (!confirmed) return;
+    await fetch(`/api/admin/removal-shares/${id}`, { method: 'DELETE', credentials: 'include' });
+    loadAdminLibraryCleanup();
+}
+
+function renderAdminPendingDeletionsTable() {
+    const tbody = document.getElementById('adminPendingDeletionsBody');
+    if (!tbody) return;
+    if (adminPendingDeletions.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">No Mod removal requests awaiting approval.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = adminPendingDeletions.map(r => `
+        <tr>
+            <td><input type="checkbox" class="chk-pending-del" value="${r.id}"></td>
+            <td>
+                <div style="font-weight: 600; color: #fff;">${escapeHtml(r.title)}${r.year ? ` (${escapeHtml(r.year)})` : ''}</div>
+                <div style="font-size: 11px; color: var(--text-muted);">List: ${escapeHtml(r.shareTitle || 'Shared Form')}</div>
+            </td>
+            <td><span class="chip ${r.mediaType === 'series' ? 'best' : 'quality'}">${r.mediaType === 'series' ? 'TV Show' : 'Movie'}</span></td>
+            <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(r.physicalPath)}</td>
+            <td class="tabular-nums">${escapeHtml(r.sizeStr || formatBytesHuman(r.sizeBytes))}</td>
+            <td>
+                <div style="font-size: 12px; color: #fff;">${escapeHtml(r.requestedByName || 'Mod')}</div>
+                <div style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(r.reason || 'Marked for removal')}</div>
+            </td>
+            <td style="text-align: right; white-space: nowrap;">
+                <div style="display: inline-flex; gap: 6px;">
+                    <button type="button" class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 4px 8px;" onclick="approveDeletionRequestsByIds([${r.id}])">Approve &amp; Delete</button>
+                    <button type="button" class="btn-header" style="padding: 4px 8px;" onclick="rejectDeletionRequestsByIds([${r.id}])">Reject</button>
+                </div>
+            </td>
+        </tr>
+    `).join('');
+}
+
+function toggleAllPendingDeletionCheckboxes(checked) {
+    document.querySelectorAll('.chk-pending-del').forEach(cb => { cb.checked = checked; });
+}
+
+function getSelectedPendingDeletionIds() {
+    return Array.from(document.querySelectorAll('.chk-pending-del:checked')).map(cb => Number(cb.value));
+}
+
+function approveSelectedDeletionRequests() {
+    const ids = getSelectedPendingDeletionIds();
+    if (ids.length === 0) return showToast('Select at least one request to approve', 'warning');
+    approveDeletionRequestsByIds(ids);
+}
+
+function rejectSelectedDeletionRequests() {
+    const ids = getSelectedPendingDeletionIds();
+    if (ids.length === 0) return showToast('Select at least one request to reject', 'warning');
+    rejectDeletionRequestsByIds(ids);
+}
+
+async function approveDeletionRequestsByIds(ids) {
+    const items = adminPendingDeletions.filter(r => ids.includes(r.id));
+    if (items.length === 0) return;
+
+    const confirmed = await showPhysicalDeletionConfirmModal({
+        title: `Approve & Delete ${items.length} Marked Item(s)?`,
+        subtitle: 'These movies/shows were marked by a Moderator for removal. Approving will delete their physical folders from disk after a 10-second cancellation window.',
+        confirmLabel: 'Approve & Start 10s Timer',
+        items
+    });
+    if (!confirmed) return;
+
+    const res = await fetch('/api/admin/library-deletions/approve', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ requestIds: ids })
+    });
+    const data = await res.json();
+    if (data.success) {
+        registerScheduledDeletionBatch(data);
+        loadAdminLibraryCleanup();
+    } else {
+        showToast(data.error || 'Failed to approve deletion', 'error');
+    }
+}
+
+async function rejectDeletionRequestsByIds(ids) {
+    const confirmed = await showConfirmModal({
+        title: 'Reject Removal Request(s)',
+        message: `Reject ${ids.length} removal request(s) without deleting any files?`,
+        confirmText: 'Reject',
+        type: 'warning'
+    });
+    if (!confirmed) return;
+
+    const res = await fetch('/api/admin/library-deletions/reject', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ requestIds: ids })
+    });
+    const data = await res.json();
+    if (data.success) {
+        showToast(data.message || 'Rejected request(s)', 'info');
+        loadAdminLibraryCleanup();
+    } else {
+        showToast(data.error || 'Failed to reject request(s)', 'error');
+    }
+}
+
+function renderAdminPhysicalLibraryTable(loadError) {
+    const tbody = document.getElementById('adminPhysicalLibraryBody');
+    if (!tbody) return;
+    if (loadError) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(loadError)}</td></tr>`;
+        return;
+    }
+
+    const q = (document.getElementById('adminPhysicalSearch')?.value || '').trim().toLowerCase();
+    const filtered = adminPhysicalLibraryItems.filter(it =>
+        !q || (it.title || '').toLowerCase().includes(q) || (it.physicalPath || '').toLowerCase().includes(q)
+    );
+
+    if (filtered.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">No physical media folders match your filter.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = filtered.map(it => {
+        const origIdx = adminPhysicalLibraryItems.indexOf(it);
+        const isScheduled = Boolean(it.scheduledRequest);
+        return `
+            <tr>
+                <td><input type="checkbox" class="chk-phys-item" value="${origIdx}" ${isScheduled ? 'disabled' : ''}></td>
+                <td><div style="font-weight: 600; color: #fff;">${escapeHtml(it.title)}${it.year ? ` (${escapeHtml(it.year)})` : ''}</div></td>
+                <td><span class="chip ${it.mediaType === 'series' ? 'best' : 'quality'}">${it.mediaType === 'series' ? 'TV Show' : 'Movie'}</span></td>
+                <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(it.physicalPath)}</td>
+                <td class="tabular-nums">${escapeHtml(it.sizeStr)}</td>
+                <td style="text-align: right;">
+                    ${isScheduled
+                        ? `<span class="status-badge failed">Scheduled (Deleting)</span>`
+                        : `<button type="button" class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 4px 10px;" onclick="deletePhysicalItemsByIndices([${origIdx}])">Delete</button>`
+                    }
+                </td>
+            </tr>
+        `;
+    }).join('');
+}
+
+function toggleAllPhysicalItemCheckboxes(checked) {
+    document.querySelectorAll('.chk-phys-item:not(:disabled)').forEach(cb => { cb.checked = checked; });
+}
+
+function deleteSelectedPhysicalItems() {
+    const indices = Array.from(document.querySelectorAll('.chk-phys-item:checked')).map(cb => Number(cb.value));
+    if (indices.length === 0) return showToast('Select at least one movie or show folder to delete', 'warning');
+    deletePhysicalItemsByIndices(indices);
+}
+
+async function deletePhysicalItemsByIndices(indices) {
+    const items = indices.map(i => adminPhysicalLibraryItems[i]).filter(Boolean);
+    if (items.length === 0) return;
+
+    const confirmed = await showPhysicalDeletionConfirmModal({
+        title: `Delete ${items.length} Item(s) from Physical Location?`,
+        subtitle: 'Warning: This removes the physical Movie/TV Show folders from disk permanently after a 10-second cancellation window.',
+        confirmLabel: 'Confirm Delete (10s Timer)',
+        items
+    });
+    if (!confirmed) return;
+
+    const res = await fetch('/api/admin/library/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ items: items.map(x => ({ physicalPath: x.physicalPath, jellyfinId: x.jellyfinId })) })
+    });
+    const data = await res.json();
+    if (data.success) {
+        registerScheduledDeletionBatch(data);
+        loadAdminLibraryCleanup();
+    } else {
+        showToast(data.error || 'Failed to schedule physical deletion', 'error');
+    }
+}
+
+function renderAdminDeletionHistoryTable() {
+    const tbody = document.getElementById('adminDeletionHistoryBody');
+    if (!tbody) return;
+    if (adminDeletionHistory.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">No deletion audit records yet.</td></tr>`;
+        return;
+    }
+
+    tbody.innerHTML = adminDeletionHistory.map(h => {
+        const badgeClass = h.status === 'deleted' ? 'completed' : (h.status === 'failed' ? 'failed' : 'paused');
+        const ts = h.deletedAt || h.updatedAt || h.createdAt;
+        return `
+            <tr>
+                <td style="font-weight: 600; color: #fff;">${escapeHtml(h.title)}</td>
+                <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(h.physicalPath)}</td>
+                <td class="tabular-nums">${escapeHtml(h.freedBytes ? formatBytesHuman(h.freedBytes) : (h.sizeStr || '0 B'))}</td>
+                <td><span class="status-badge ${badgeClass}">${escapeHtml(h.status)}</span></td>
+                <td style="font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(h.approvedByName || h.requestedByName || 'Admin')}</td>
+                <td style="font-size: 11.5px; color: var(--text-muted);">${ts ? new Date(ts).toLocaleString() : '-'}</td>
+            </tr>
+        `;
+    }).join('');
 }
 
 function openEditSourceModal(sourceId) {
@@ -5361,6 +6002,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     initWebSocket();
+    resumeScheduledLibraryDeletions();
 });
 
 // ==========================================================================
@@ -6438,5 +7080,23 @@ window.openNewRequestModal = openNewRequestModal;
 window.closeNewRequestModal = closeNewRequestModal;
 window.toggleRequestYearField = toggleRequestYearField;
 window.handleNewRequestSubmit = handleNewRequestSubmit;
+
+// Expose Admin Library Cleanup & 10s Cancellation globals
+window.deleteJellyfinCardFromDisk = deleteJellyfinCardFromDisk;
+window.loadAdminLibraryCleanup = loadAdminLibraryCleanup;
+window.createRemovalShareLink = createRemovalShareLink;
+window.copyRemovalShareUrl = copyRemovalShareUrl;
+window.toggleRemovalShareActive = toggleRemovalShareActive;
+window.deleteRemovalShare = deleteRemovalShare;
+window.toggleAllPendingDeletionCheckboxes = toggleAllPendingDeletionCheckboxes;
+window.approveSelectedDeletionRequests = approveSelectedDeletionRequests;
+window.rejectSelectedDeletionRequests = rejectSelectedDeletionRequests;
+window.approveDeletionRequestsByIds = approveDeletionRequestsByIds;
+window.rejectDeletionRequestsByIds = rejectDeletionRequestsByIds;
+window.renderAdminPhysicalLibraryTable = renderAdminPhysicalLibraryTable;
+window.toggleAllPhysicalItemCheckboxes = toggleAllPhysicalItemCheckboxes;
+window.deleteSelectedPhysicalItems = deleteSelectedPhysicalItems;
+window.deletePhysicalItemsByIndices = deletePhysicalItemsByIndices;
+window.cancelScheduledLibraryBatch = cancelScheduledLibraryBatch;
 
 

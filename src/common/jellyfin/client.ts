@@ -41,6 +41,7 @@ export interface JellyfinItem {
     Overview?: string;
     CommunityRating?: number;
     PremiereDate?: string;
+    Path?: string;
     ProviderIds?: Record<string, string>;
 }
 
@@ -367,7 +368,7 @@ export async function getAllMovies(): Promise<JellyfinItem[]> {
     const data: JellyfinSearchResult | null = await jellyfinFetch("/Items", {
         IncludeItemTypes: "Movie",
         Recursive: "true",
-        Fields: "Overview,CommunityRating,PremiereDate,ProductionYear,ProviderIds",
+        Fields: "Overview,CommunityRating,PremiereDate,ProductionYear,ProviderIds,Path",
         Limit: "10000",
         SortBy: "Name",
     });
@@ -378,7 +379,7 @@ export async function getAllSeries(): Promise<JellyfinItem[]> {
     const data: JellyfinSearchResult | null = await jellyfinFetch("/Items", {
         IncludeItemTypes: "Series",
         Recursive: "true",
-        Fields: "Overview,ChildCount,RecursiveItemCount,CommunityRating,PremiereDate,ProductionYear,ProviderIds",
+        Fields: "Overview,ChildCount,RecursiveItemCount,CommunityRating,PremiereDate,ProductionYear,ProviderIds,Path",
         Limit: "10000",
         SortBy: "Name",
     });

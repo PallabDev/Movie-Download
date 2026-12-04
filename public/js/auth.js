@@ -24,7 +24,10 @@ async function handleAuthLogin(event) {
 
         const data = await response.json();
         if (data.success) {
-            window.location.href = '/';
+            const params = new URLSearchParams(window.location.search);
+            const rawRedirect = params.get('redirect') || '';
+            const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/';
+            window.location.href = safeRedirect;
         } else {
             if (errorEl) {
                 errorEl.textContent = data.error || 'Invalid email or password';
@@ -67,7 +70,10 @@ async function handleAuthRegister(event) {
 
         const data = await response.json();
         if (data.success) {
-            window.location.href = '/';
+            const params = new URLSearchParams(window.location.search);
+            const rawRedirect = params.get('redirect') || '';
+            const safeRedirect = rawRedirect.startsWith('/') && !rawRedirect.startsWith('//') ? rawRedirect : '/';
+            window.location.href = safeRedirect;
         } else {
             if (errorEl) {
                 errorEl.textContent = data.error || 'Registration failed';
