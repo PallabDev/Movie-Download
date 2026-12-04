@@ -3649,6 +3649,7 @@ const pageRoutes = [
     "/media", "/medias",
     "/optimizer", "/optimise",
     "/cleanup",
+    "/mod-removals",
     "/user", "/users",
     "/admin"
 ];
@@ -3673,9 +3674,9 @@ app.get(pageRoutes, async (req, res) => {
         return res.send(getDashboardPage(user, "jellyfin"));
     }
 
-    // 2. 'mod' role is restricted from user management and admin cleanup
+    // 2. 'mod' role is restricted from user management and admin cleanup pages
     if (role === "mod") {
-        if (path.startsWith("/user") || path.startsWith("/users") || path.startsWith("/admin") || path.startsWith("/cleanup")) {
+        if (path.startsWith("/user") || path.startsWith("/users") || path.startsWith("/admin") || path.startsWith("/cleanup") || path.startsWith("/mod-removals")) {
             return res.redirect("/");
         }
     }
@@ -3693,6 +3694,10 @@ app.get(pageRoutes, async (req, res) => {
     else if (path.startsWith("/optimizer") || path.startsWith("/optimise")) initialView = "optimizer";
     else if (path.startsWith("/cleanup")) {
         if (role === "admin") initialView = "cleanup";
+        else initialView = "releases";
+    }
+    else if (path.startsWith("/mod-removals")) {
+        if (role === "admin") initialView = "mod-removals";
         else initialView = "releases";
     }
     else if (path.startsWith("/user") || path.startsWith("/admin")) {
@@ -4412,7 +4417,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
         media: "Library Mover",
         optimizer: "Library Optimizer",
         jellyfin: "Jellyfin Library",
-        cleanup: "Library Cleanup",
+        cleanup: "Admin Removal",
+        "mod-removals": "Mod Removals",
         admin: "Admin Settings",
         chat: "AI Copilot"
     };
@@ -4545,7 +4551,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                         ${isAdmin ? `
                         <a class="nav-link ${activeView === 'cleanup' ? 'active' : ''}" href="/cleanup" data-view="cleanup" onclick="navigateRoute(event, 'cleanup')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
-                            <span>Library Cleanup</span>
+                            <span>Admin Removal</span>
+                        </a>
+                        <a class="nav-link ${activeView === 'mod-removals' ? 'active' : ''}" href="/mod-removals" data-view="mod-removals" onclick="navigateRoute(event, 'mod-removals')">
+                            <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"/><path d="M9 3m0 2a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
+                            <span>Mod Removals</span>
                             <span class="nav-badge" id="cleanupSidebarBadge" style="display:none; background: rgba(244, 63, 94, 0.2); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.4);">0</span>
                         </a>
                         <a class="nav-link ${activeView === 'admin' ? 'active' : ''}" href="/user" data-view="admin" onclick="navigateRoute(event, 'admin')">
@@ -5500,75 +5510,32 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
 
             </section>
 
-            <!-- VIEW 6: LIBRARY CLEANUP (ADMIN ONLY DEDICATED SIDEBAR VIEW) -->
+            <!-- VIEW 6: ADMIN DIRECT PHYSICAL REMOVAL -->
             <section class="view-container ${activeView === 'cleanup' ? 'active' : ''}" id="view-cleanup">
                 <div class="cleanup-wrap">
                     <div class="cleanup-top-banner">
                         <div>
                             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                <span class="chip" style="background: rgba(244, 63, 94, 0.16); color: #fb7185; border-color: rgba(244, 63, 94, 0.35);">Admin Disk Manager</span>
-                                <h1 style="font-size: 18px; margin: 0; color: #fff; font-weight: 700;">Physical Library Cleanup</h1>
+                                <span class="chip" style="background: rgba(244, 63, 94, 0.16); color: #fb7185; border-color: rgba(244, 63, 94, 0.35);">Admin Direct Delete</span>
+                                <h1 style="font-size: 18px; margin: 0; color: #fff; font-weight: 700;">Physical Library Removal</h1>
                             </div>
                             <p style="font-size: 12px; color: var(--text-secondary); margin: 4px 0 0;">
-                                Permanently delete Movies &amp; TV Shows from disk (with 10-second cancel window), or create links so Mods can mark items for review.
+                                Select Movies or TV Shows on disk and delete permanently with confirmation and a 10-second cancellation window.
                             </p>
                         </div>
-                        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                            <button type="button" class="btn-primary-action" onclick="createRemovalShareLink()" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12.5px;">
-                                <svg class="tabler-icon" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M10 14a3.5 3.5 0 0 0 5 0l4 -4a3.5 3.5 0 0 0 -5 -5l-.5 .5"/><path d="M14 10a3.5 3.5 0 0 0 -5 0l-4 4a3.5 3.5 0 0 0 5 5l.5 -.5"/></svg>
-                                <span>Create Mod Share Link</span>
-                            </button>
-                            <button type="button" class="btn-header" onclick="loadAdminLibraryCleanup()" style="padding: 8px 12px;">Refresh</button>
-                        </div>
-                    </div>
-
-                    <div class="cleanup-stats-row">
-                        <div class="cleanup-stat-card">
-                            <span class="cleanup-stat-lbl">Media Folders on Disk</span>
-                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatTotalItems">--</strong>
-                        </div>
-                        <div class="cleanup-stat-card">
-                            <span class="cleanup-stat-lbl">Total Physical Size</span>
-                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatTotalSize">--</strong>
-                        </div>
-                        <div class="cleanup-stat-card highlight-amber">
-                            <span class="cleanup-stat-lbl">Pending Mod Requests</span>
-                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatPendingCount">0</strong>
-                        </div>
-                        <div class="cleanup-stat-card highlight-rose">
-                            <span class="cleanup-stat-lbl">Pending Reclaimable</span>
-                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatPendingSize">0 B</strong>
-                        </div>
-                    </div>
-
-                    <!-- Share Links Section (No Title/Note/Expiry inputs - Instant Create, Copy, Open, Delete) -->
-                    <div class="cleanup-panel">
-                        <div class="cleanup-panel-head">
-                            <div>
-                                <h2 style="font-size: 14.5px; margin: 0;">Moderator Share Links</h2>
-                                <span style="font-size: 11.5px; color: var(--text-secondary);">Share a link with Mods so they can mark movies/shows for removal.</span>
+                        <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                            <div class="jf-stat-pill">
+                                <span class="jf-stat-val tabular-nums" id="cleanupStatTotalItems">--</span>
+                                <span class="jf-stat-lbl">Items</span>
                             </div>
+                            <div class="jf-stat-pill">
+                                <span class="jf-stat-val tabular-nums" id="cleanupStatTotalSize">--</span>
+                                <span class="jf-stat-lbl">Disk Used</span>
+                            </div>
+                            <button type="button" class="btn-header" onclick="loadAdminPhysicalRemoval()" style="padding: 8px 12px;">Refresh</button>
                         </div>
-                        <div id="adminSharesListWrap"></div>
                     </div>
 
-                    <!-- Mod Removal Requests (With Poster Thumbnails) -->
-                    <div class="cleanup-panel" id="cleanupPendingSection">
-                        <div class="cleanup-panel-head">
-                            <div>
-                                <h2 style="font-size: 14.5px; margin: 0;">Mod Removal Requests (<span id="cleanupPendingHeadCount">0</span>)</h2>
-                                <span style="font-size: 11.5px; color: var(--text-secondary);">Approve &amp; delete marked items (confirmation modal + 10s cancel countdown) or reject.</span>
-                            </div>
-                            <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="cleanupPendingActionsBar">
-                                <button type="button" class="btn-header" onclick="toggleSelectAllPendingCards()">Select All</button>
-                                <button type="button" class="btn-header" onclick="approveSelectedDeletionRequests()" style="color: #fb7185; border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.1);">Approve &amp; Delete Selected</button>
-                                <button type="button" class="btn-header" onclick="rejectSelectedDeletionRequests()">Reject Selected</button>
-                            </div>
-                        </div>
-                        <div id="adminPendingDeletionsGrid" class="cleanup-pending-grid"></div>
-                    </div>
-
-                    <!-- Physical Library Media Browser (Poster Card Grid with Thumbnails) -->
                     <div class="cleanup-panel">
                         <div class="cleanup-toolbar">
                             <input type="text" id="adminPhysicalSearch" class="form-input" style="flex: 1; min-width: 220px;" placeholder="Search movies &amp; TV shows by title, year, or folder..." oninput="renderAdminPhysicalLibraryCards()">
@@ -5591,8 +5558,67 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; color: var(--text-muted);">Loading physical library with posters...</div>
                         </div>
                     </div>
+                </div>
+            </section>
 
-                    <!-- Deletion History -->
+            <!-- VIEW 7: MODERATOR REMOVAL SHARE LINKS & APPROVAL QUEUE -->
+            <section class="view-container ${activeView === 'mod-removals' ? 'active' : ''}" id="view-mod-removals">
+                <div class="cleanup-wrap">
+                    <div class="cleanup-top-banner">
+                        <div>
+                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                                <span class="chip quality" style="font-size: 11px;">Moderator Review</span>
+                                <h1 style="font-size: 18px; margin: 0; color: #fff; font-weight: 700;">Mod Removal Requests &amp; Share Links</h1>
+                            </div>
+                            <p style="font-size: 12px; color: var(--text-secondary); margin: 4px 0 0;">
+                                Create links for Moderators to mark media, then approve &amp; delete or reject their requests with a 10-second cancellation timer.
+                            </p>
+                        </div>
+                        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+                            <button type="button" class="btn-primary-action" onclick="createRemovalShareLink()" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12.5px;">
+                                <svg class="tabler-icon" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M10 14a3.5 3.5 0 0 0 5 0l4 -4a3.5 3.5 0 0 0 -5 -5l-.5 .5"/><path d="M14 10a3.5 3.5 0 0 0 -5 0l-4 4a3.5 3.5 0 0 0 5 5l.5 -.5"/></svg>
+                                <span>Create Mod Share Link</span>
+                            </button>
+                            <button type="button" class="btn-header" onclick="loadModRemovalRequestsPage()" style="padding: 8px 12px;">Refresh</button>
+                        </div>
+                    </div>
+
+                    <div class="cleanup-stats-row">
+                        <div class="cleanup-stat-card highlight-amber">
+                            <span class="cleanup-stat-lbl">Pending Mod Requests</span>
+                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatPendingCount">0</strong>
+                        </div>
+                        <div class="cleanup-stat-card highlight-rose">
+                            <span class="cleanup-stat-lbl">Pending Reclaimable</span>
+                            <strong class="cleanup-stat-val tabular-nums" id="cleanupStatPendingSize">0 B</strong>
+                        </div>
+                    </div>
+
+                    <div class="cleanup-panel">
+                        <div class="cleanup-panel-head">
+                            <div>
+                                <h2 style="font-size: 14.5px; margin: 0;">Moderator Share Links</h2>
+                                <span style="font-size: 11.5px; color: var(--text-secondary);">Share a link with Mods so they can mark movies/shows for removal.</span>
+                            </div>
+                        </div>
+                        <div id="adminSharesListWrap"></div>
+                    </div>
+
+                    <div class="cleanup-panel" id="cleanupPendingSection">
+                        <div class="cleanup-panel-head">
+                            <div>
+                                <h2 style="font-size: 14.5px; margin: 0;">Mod Removal Requests (<span id="cleanupPendingHeadCount">0</span>)</h2>
+                                <span style="font-size: 11.5px; color: var(--text-secondary);">Approve &amp; delete marked items (confirmation modal + 10s cancel countdown) or reject.</span>
+                            </div>
+                            <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="cleanupPendingActionsBar">
+                                <button type="button" class="btn-header" onclick="toggleSelectAllPendingCards()">Select All</button>
+                                <button type="button" class="btn-header" onclick="approveSelectedDeletionRequests()" style="color: #fb7185; border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.1);">Approve &amp; Delete Selected</button>
+                                <button type="button" class="btn-header" onclick="rejectSelectedDeletionRequests()">Reject Selected</button>
+                            </div>
+                        </div>
+                        <div id="adminPendingDeletionsGrid" class="cleanup-pending-grid"></div>
+                    </div>
+
                     <div class="cleanup-panel">
                         <div class="cleanup-panel-head">
                             <div>

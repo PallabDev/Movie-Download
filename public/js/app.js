@@ -302,6 +302,7 @@ const VIEW_ROUTES = {
     optimizer: '/optimizer',
     jellyfin: '/jellyfin',
     cleanup: '/cleanup',
+    'mod-removals': '/mod-removals',
     admin: '/user'
 };
 
@@ -316,7 +317,8 @@ const VIEW_TITLES = {
     media: 'Library Mover',
     optimizer: 'Library Optimizer',
     jellyfin: 'Jellyfin Library',
-    cleanup: 'Library Cleanup',
+    cleanup: 'Admin Removal',
+    'mod-removals': 'Mod Removals',
     admin: 'User Management'
 };
 
@@ -337,6 +339,9 @@ function getViewForPath(pathname) {
     if (p.startsWith('/cleanup')) {
         return userRole === 'admin' ? 'cleanup' : 'releases';
     }
+    if (p.startsWith('/mod-removals')) {
+        return userRole === 'admin' ? 'mod-removals' : 'releases';
+    }
     if (p.startsWith('/ai') || p.startsWith('/chat')) return 'chat';
     if (p.startsWith('/user') || p.startsWith('/users') || p.startsWith('/admin')) {
         return userRole === 'admin' ? 'admin' : 'releases';
@@ -353,7 +358,7 @@ function switchView(viewName, updateHistory = true) {
     // Role protection on client view switching:
     if (userRole === 'user' && viewName !== 'jellyfin') {
         viewName = 'jellyfin';
-    } else if (userRole === 'mod' && (viewName === 'admin' || viewName === 'cleanup')) {
+    } else if (userRole === 'mod' && (viewName === 'admin' || viewName === 'cleanup' || viewName === 'mod-removals')) {
         viewName = 'releases';
     }
 
@@ -468,7 +473,10 @@ function switchView(viewName, updateHistory = true) {
         loadJellyfinLibrary();
     }
     if (viewName === 'cleanup') {
-        loadAdminLibraryCleanup();
+        loadAdminPhysicalRemoval();
+    }
+    if (viewName === 'mod-removals') {
+        loadModRemovalRequestsPage();
     }
     if (viewName === 'admin') {
         loadAdminUsers();
@@ -3984,7 +3992,10 @@ async function finalizeExpiredDeletionBatch(batchId) {
             loadJellyfinLibrary(true);
         }
         if (state.currentView === 'cleanup') {
-            loadAdminLibraryCleanup();
+            loadAdminPhysicalRemoval();
+        }
+        if (state.currentView === 'mod-removals') {
+            loadModRemovalRequestsPage();
         }
     }, 600);
 }
@@ -4013,7 +4024,10 @@ async function cancelScheduledLibraryBatch(batchId) {
             showToast(data.error || 'Could not cancel deletion', 'error');
         }
         if (state.currentView === 'cleanup') {
-            loadAdminLibraryCleanup();
+            loadAdminPhysicalRemoval();
+        }
+        if (state.currentView === 'mod-removals') {
+            loadModRemovalRequestsPage();
         }
     } catch (err) {
         showToast(err.message, 'error');
@@ -4096,54 +4110,76 @@ function updateCleanupSidebarBadge(count) {
     }
 }
 
-async function loadAdminLibraryCleanup() {
+async function loadAdminPhysicalRemoval() {
     if (state.user?.role !== 'admin') return;
     try {
-        const [sharesRes, deletionsRes, physRes] = await Promise.all([
+        const [physRes, delRes] = await Promise.all([
+            fetch('/api/admin/library/items', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] })),
+            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], activeBatches: [] }))
+        ]);
+
+        adminPhysicalLibraryItems = physRes.items || [];
+        const availablePaths = new Set(adminPhysicalLibraryItems.filter(it => !it.scheduledRequest).map(it => it.physicalPath));
+        for (const p of Array.from(selectedCleanupPaths)) {
+            if (!availablePaths.has(p)) selectedCleanupPaths.delete(p);
+        }
+
+        const totalBytes = adminPhysicalLibraryItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+        if (document.getElementById('cleanupStatTotalItems')) document.getElementById('cleanupStatTotalItems').textContent = String(adminPhysicalLibraryItems.length);
+        if (document.getElementById('cleanupStatTotalSize')) document.getElementById('cleanupStatTotalSize').textContent = formatBytesHuman(totalBytes);
+        if (document.getElementById('cleanupFilterAll')) document.getElementById('cleanupFilterAll').textContent = String(adminPhysicalLibraryItems.length);
+        if (document.getElementById('cleanupFilterMovie')) document.getElementById('cleanupFilterMovie').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'movie').length);
+        if (document.getElementById('cleanupFilterSeries')) document.getElementById('cleanupFilterSeries').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'series').length);
+
+        updateCleanupSidebarBadge((delRes.pending || []).length);
+        for (const b of delRes.activeBatches || []) {
+            if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
+        }
+        renderAdminPhysicalLibraryCards(physRes.error);
+    } catch (err) {
+        showToast(`Failed to load physical library: ${err.message}`, 'error');
+    }
+}
+
+async function loadModRemovalRequestsPage() {
+    if (state.user?.role !== 'admin') return;
+    try {
+        const [sharesRes, deletionsRes] = await Promise.all([
             fetch('/api/admin/removal-shares', { credentials: 'include' }).then(r => r.json()).catch(() => ({ shares: [] })),
-            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], scheduled: [], history: [], activeBatches: [] })),
-            fetch('/api/admin/library/items', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] }))
+            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], scheduled: [], history: [], activeBatches: [] }))
         ]);
 
         adminSharesList = sharesRes.shares || [];
         adminPendingDeletions = deletionsRes.pending || [];
         adminDeletionHistory = deletionsRes.history || [];
-        adminPhysicalLibraryItems = physRes.items || [];
 
-        const availablePaths = new Set(adminPhysicalLibraryItems.filter(it => !it.scheduledRequest).map(it => it.physicalPath));
-        for (const p of Array.from(selectedCleanupPaths)) {
-            if (!availablePaths.has(p)) selectedCleanupPaths.delete(p);
-        }
         const validPendingIds = new Set(adminPendingDeletions.map(r => r.id));
         for (const id of Array.from(selectedPendingRequestIds)) {
             if (!validPendingIds.has(id)) selectedPendingRequestIds.delete(id);
         }
 
-        const totalBytes = adminPhysicalLibraryItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
         const pendingBytes = adminPendingDeletions.reduce((s, r) => s + Number(r.sizeBytes || 0), 0);
-        if (document.getElementById('cleanupStatTotalItems')) document.getElementById('cleanupStatTotalItems').textContent = String(adminPhysicalLibraryItems.length);
-        if (document.getElementById('cleanupStatTotalSize')) document.getElementById('cleanupStatTotalSize').textContent = formatBytesHuman(totalBytes);
         if (document.getElementById('cleanupStatPendingCount')) document.getElementById('cleanupStatPendingCount').textContent = String(adminPendingDeletions.length);
         if (document.getElementById('cleanupStatPendingSize')) document.getElementById('cleanupStatPendingSize').textContent = formatBytesHuman(pendingBytes);
         if (document.getElementById('cleanupPendingHeadCount')) document.getElementById('cleanupPendingHeadCount').textContent = String(adminPendingDeletions.length);
 
-        if (document.getElementById('cleanupFilterAll')) document.getElementById('cleanupFilterAll').textContent = String(adminPhysicalLibraryItems.length);
-        if (document.getElementById('cleanupFilterMovie')) document.getElementById('cleanupFilterMovie').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'movie').length);
-        if (document.getElementById('cleanupFilterSeries')) document.getElementById('cleanupFilterSeries').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'series').length);
-
         updateCleanupSidebarBadge(adminPendingDeletions.length);
-
         for (const b of deletionsRes.activeBatches || []) {
             if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
         }
 
         renderAdminSharesList();
         renderAdminPendingDeletionsCards();
-        renderAdminPhysicalLibraryCards(physRes.error);
         renderAdminDeletionHistoryCards();
     } catch (err) {
-        showToast(`Failed to load cleanup panel: ${err.message}`, 'error');
+        showToast(`Failed to load mod removal requests: ${err.message}`, 'error');
     }
+}
+
+async function loadAdminLibraryCleanup() {
+    if (state.currentView === 'mod-removals') return loadModRemovalRequestsPage();
+    if (state.currentView === 'cleanup') return loadAdminPhysicalRemoval();
+    await Promise.all([loadAdminPhysicalRemoval(), loadModRemovalRequestsPage()]);
 }
 
 function renderAdminSharesList() {
@@ -7224,6 +7260,8 @@ window.handleNewRequestSubmit = handleNewRequestSubmit;
 // Expose Admin Library Cleanup & 10s Cancellation globals
 window.deleteJellyfinCardFromDisk = deleteJellyfinCardFromDisk;
 window.loadAdminLibraryCleanup = loadAdminLibraryCleanup;
+window.loadAdminPhysicalRemoval = loadAdminPhysicalRemoval;
+window.loadModRemovalRequestsPage = loadModRemovalRequestsPage;
 window.renderCleanupImgFallback = renderCleanupImgFallback;
 window.createRemovalShareLink = createRemovalShareLink;
 window.copyRemovalShareUrl = copyRemovalShareUrl;
