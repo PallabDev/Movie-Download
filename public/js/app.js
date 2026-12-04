@@ -301,6 +301,7 @@ const VIEW_ROUTES = {
     media: '/media',
     optimizer: '/optimizer',
     jellyfin: '/jellyfin',
+    cleanup: '/cleanup',
     admin: '/user'
 };
 
@@ -315,6 +316,7 @@ const VIEW_TITLES = {
     media: 'Library Mover',
     optimizer: 'Library Optimizer',
     jellyfin: 'Jellyfin Library',
+    cleanup: 'Library Cleanup',
     admin: 'User Management'
 };
 
@@ -332,6 +334,9 @@ function getViewForPath(pathname) {
     if (p.startsWith('/media')) return 'media';
     if (p.startsWith('/optimizer') || p.startsWith('/optimise')) return 'optimizer';
     if (p.startsWith('/jellyfin')) return 'jellyfin';
+    if (p.startsWith('/cleanup')) {
+        return userRole === 'admin' ? 'cleanup' : 'releases';
+    }
     if (p.startsWith('/ai') || p.startsWith('/chat')) return 'chat';
     if (p.startsWith('/user') || p.startsWith('/users') || p.startsWith('/admin')) {
         return userRole === 'admin' ? 'admin' : 'releases';
@@ -348,7 +353,7 @@ function switchView(viewName, updateHistory = true) {
     // Role protection on client view switching:
     if (userRole === 'user' && viewName !== 'jellyfin') {
         viewName = 'jellyfin';
-    } else if (userRole === 'mod' && viewName === 'admin') {
+    } else if (userRole === 'mod' && (viewName === 'admin' || viewName === 'cleanup')) {
         viewName = 'releases';
     }
 
@@ -462,10 +467,12 @@ function switchView(viewName, updateHistory = true) {
         loadJellyfinStats();
         loadJellyfinLibrary();
     }
+    if (viewName === 'cleanup') {
+        loadAdminLibraryCleanup();
+    }
     if (viewName === 'admin') {
         loadAdminUsers();
         loadAdminSources();
-        loadAdminLibraryCleanup();
     }
 
     document.getElementById('appSidebar')?.classList.remove('open');
@@ -3476,22 +3483,17 @@ async function deleteAdminUser(id) {
 let adminSourcesList = [];
 
 function switchAdminSubTab(tab) {
-    const activeTab = tab === 'sources' ? 'sources' : (tab === 'library' ? 'library' : 'users');
-    document.getElementById('adminTabUsers')?.classList.toggle('active', activeTab === 'users');
-    document.getElementById('adminTabSources')?.classList.toggle('active', activeTab === 'sources');
-    document.getElementById('adminTabLibrary')?.classList.toggle('active', activeTab === 'library');
+    const isUsers = tab !== 'sources';
+    document.getElementById('adminTabUsers')?.classList.toggle('active', isUsers);
+    document.getElementById('adminTabSources')?.classList.toggle('active', !isUsers);
 
     const secUsers = document.getElementById('adminSectionUsers');
     const secSources = document.getElementById('adminSectionSources');
-    const secLibrary = document.getElementById('adminSectionLibrary');
-    if (secUsers) secUsers.style.display = activeTab === 'users' ? 'block' : 'none';
-    if (secSources) secSources.style.display = activeTab === 'sources' ? 'block' : 'none';
-    if (secLibrary) secLibrary.style.display = activeTab === 'library' ? 'block' : 'none';
+    if (secUsers) secUsers.style.display = isUsers ? 'block' : 'none';
+    if (secSources) secSources.style.display = isUsers ? 'none' : 'block';
 
-    if (activeTab === 'sources') {
+    if (!isUsers) {
         loadAdminSources();
-    } else if (activeTab === 'library') {
-        loadAdminLibraryCleanup();
     } else {
         loadAdminUsers();
     }
@@ -3777,8 +3779,27 @@ let adminSharesList = [];
 let adminPendingDeletions = [];
 let adminPhysicalLibraryItems = [];
 let adminDeletionHistory = [];
+let cleanupTypeFilter = 'all';
+const selectedCleanupPaths = new Set();
+const selectedPendingRequestIds = new Set();
 const activeScheduledBatchesMap = new Map();
 let deletionCountdownTickTimer = null;
+
+function renderCleanupImgFallback(imgEl) {
+    if (!imgEl) return;
+    imgEl.style.display = 'none';
+    if (imgEl.nextElementSibling) {
+        imgEl.nextElementSibling.style.display = 'flex';
+    }
+}
+
+function renderCleanupPosterMarkup(posterUrl, title, small = false) {
+    const iconSize = small ? 20 : 32;
+    const fontSize = small ? 9.5 : 12;
+    const fallback = `<div class="cleanup-thumb-fallback" style="${posterUrl ? 'display:none;' : ''}"><svg class="tabler-icon" style="width:${iconSize}px;height:${iconSize}px;" viewBox="0 0 24 24"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 12l16 0"/></svg>${small ? '' : `<span style="font-size:${fontSize}px;font-weight:600;line-height:1.3;">${escapeHtml(title)}</span>`}</div>`;
+    if (!posterUrl) return fallback;
+    return `<img src="${escapeHtml(posterUrl)}" alt="${escapeHtml(title)}" loading="lazy" onerror="renderCleanupImgFallback(this)">${fallback}`;
+}
 
 function formatBytesHuman(bytes) {
     const n = Number(bytes || 0);
@@ -3962,7 +3983,7 @@ async function finalizeExpiredDeletionBatch(batchId) {
             loadJellyfinStats();
             loadJellyfinLibrary(true);
         }
-        if (state.currentView === 'admin') {
+        if (state.currentView === 'cleanup') {
             loadAdminLibraryCleanup();
         }
     }, 600);
@@ -3991,7 +4012,7 @@ async function cancelScheduledLibraryBatch(batchId) {
         } else {
             showToast(data.error || 'Could not cancel deletion', 'error');
         }
-        if (state.currentView === 'admin') {
+        if (state.currentView === 'cleanup') {
             loadAdminLibraryCleanup();
         }
     } catch (err) {
@@ -4002,14 +4023,19 @@ async function cancelScheduledLibraryBatch(batchId) {
 async function resumeScheduledLibraryDeletions() {
     if (state.user?.role !== 'admin') return;
     try {
-        const res = await fetch('/api/admin/library-deletions/scheduled', { credentials: 'include' });
-        const data = await res.json();
-        if (data.success && Array.isArray(data.activeBatches)) {
-            for (const b of data.activeBatches) {
+        const [schedRes, delRes] = await Promise.all([
+            fetch('/api/admin/library-deletions/scheduled', { credentials: 'include' }).then(r => r.json()).catch(() => ({})),
+            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({}))
+        ]);
+        if (schedRes.success && Array.isArray(schedRes.activeBatches)) {
+            for (const b of schedRes.activeBatches) {
                 if (b.remainingMs > 0) {
                     registerScheduledDeletionBatch(b);
                 }
             }
+        }
+        if (Array.isArray(delRes.pending)) {
+            updateCleanupSidebarBadge(delRes.pending.length);
         }
     } catch {}
 }
@@ -4062,6 +4088,14 @@ async function deleteJellyfinCardFromDisk(jellyfinId, event) {
     }
 }
 
+function updateCleanupSidebarBadge(count) {
+    const sidebarBadge = document.getElementById('cleanupSidebarBadge');
+    if (sidebarBadge) {
+        sidebarBadge.textContent = String(count);
+        sidebarBadge.style.display = count > 0 ? 'inline-block' : 'none';
+    }
+}
+
 async function loadAdminLibraryCleanup() {
     if (state.user?.role !== 'admin') return;
     try {
@@ -4076,17 +4110,37 @@ async function loadAdminLibraryCleanup() {
         adminDeletionHistory = deletionsRes.history || [];
         adminPhysicalLibraryItems = physRes.items || [];
 
-        const badge = document.getElementById('adminPendingDeletionsBadge');
-        if (badge) badge.textContent = String(adminPendingDeletions.length);
+        const availablePaths = new Set(adminPhysicalLibraryItems.filter(it => !it.scheduledRequest).map(it => it.physicalPath));
+        for (const p of Array.from(selectedCleanupPaths)) {
+            if (!availablePaths.has(p)) selectedCleanupPaths.delete(p);
+        }
+        const validPendingIds = new Set(adminPendingDeletions.map(r => r.id));
+        for (const id of Array.from(selectedPendingRequestIds)) {
+            if (!validPendingIds.has(id)) selectedPendingRequestIds.delete(id);
+        }
+
+        const totalBytes = adminPhysicalLibraryItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+        const pendingBytes = adminPendingDeletions.reduce((s, r) => s + Number(r.sizeBytes || 0), 0);
+        if (document.getElementById('cleanupStatTotalItems')) document.getElementById('cleanupStatTotalItems').textContent = String(adminPhysicalLibraryItems.length);
+        if (document.getElementById('cleanupStatTotalSize')) document.getElementById('cleanupStatTotalSize').textContent = formatBytesHuman(totalBytes);
+        if (document.getElementById('cleanupStatPendingCount')) document.getElementById('cleanupStatPendingCount').textContent = String(adminPendingDeletions.length);
+        if (document.getElementById('cleanupStatPendingSize')) document.getElementById('cleanupStatPendingSize').textContent = formatBytesHuman(pendingBytes);
+        if (document.getElementById('cleanupPendingHeadCount')) document.getElementById('cleanupPendingHeadCount').textContent = String(adminPendingDeletions.length);
+
+        if (document.getElementById('cleanupFilterAll')) document.getElementById('cleanupFilterAll').textContent = String(adminPhysicalLibraryItems.length);
+        if (document.getElementById('cleanupFilterMovie')) document.getElementById('cleanupFilterMovie').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'movie').length);
+        if (document.getElementById('cleanupFilterSeries')) document.getElementById('cleanupFilterSeries').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'series').length);
+
+        updateCleanupSidebarBadge(adminPendingDeletions.length);
 
         for (const b of deletionsRes.activeBatches || []) {
             if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
         }
 
         renderAdminSharesList();
-        renderAdminPendingDeletionsTable();
-        renderAdminPhysicalLibraryTable(physRes.error);
-        renderAdminDeletionHistoryTable();
+        renderAdminPendingDeletionsCards();
+        renderAdminPhysicalLibraryCards(physRes.error);
+        renderAdminDeletionHistoryCards();
     } catch (err) {
         showToast(`Failed to load cleanup panel: ${err.message}`, 'error');
     }
@@ -4096,30 +4150,26 @@ function renderAdminSharesList() {
     const wrap = document.getElementById('adminSharesListWrap');
     if (!wrap) return;
     if (adminSharesList.length === 0) {
-        wrap.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); padding: 8px 0;">No share links created yet. Create one above to share with Moderators.</div>`;
+        wrap.innerHTML = `<div style="font-size: 12px; color: var(--text-muted); padding: 6px 0;">No share links yet. Click <strong>Create Mod Share Link</strong> above to generate one.</div>`;
         return;
     }
 
     wrap.innerHTML = adminSharesList.map(s => {
         const fullUrl = `${window.location.origin}${s.sharePath}`;
-        const statusChip = s.isActive
-            ? `<span class="status-badge completed" style="font-size: 10.5px;">Active</span>`
-            : `<span class="status-badge failed" style="font-size: 10.5px;">Revoked</span>`;
         return `
             <div class="admin-share-card">
                 <div style="min-width: 240px; flex: 1;">
                     <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                        <strong style="color: #fff; font-size: 13px;">${escapeHtml(s.title)}</strong>
-                        ${statusChip}
-                        <span class="chip" style="font-size: 10.5px;">${s.pendingCount || 0} pending / ${s.totalMarks || 0} marks</span>
+                        <span class="chip best" style="font-size: 10.5px;">Active Link</span>
+                        <span class="chip" style="font-size: 10.5px;">${s.pendingCount || 0} pending / ${s.totalMarks || 0} marked</span>
+                        <span style="font-size: 11px; color: var(--text-muted);">${new Date(s.createdAt).toLocaleString()}</span>
                     </div>
-                    <div style="font-family: monospace; font-size: 11px; color: var(--text-secondary); margin-top: 4px; word-break: break-all;">${escapeHtml(fullUrl)}</div>
+                    <div style="font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.5px; color: var(--text-secondary); margin-top: 5px; word-break: break-all;">${escapeHtml(fullUrl)}</div>
                 </div>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap;">
-                    <button type="button" class="btn-header" onclick="copyRemovalShareUrl('${escapeHtml(s.sharePath)}')" style="padding: 4px 10px; font-size: 11.5px;">Copy Link</button>
-                    <a href="${escapeHtml(s.sharePath)}" target="_blank" class="btn-header" style="padding: 4px 10px; font-size: 11.5px; text-decoration: none;">Open</a>
-                    <button type="button" class="btn-header" onclick="toggleRemovalShareActive(${s.id}, ${!s.isActive})" style="padding: 4px 10px; font-size: 11.5px;">${s.isActive ? 'Revoke' : 'Activate'}</button>
-                    <button type="button" class="btn-header" onclick="deleteRemovalShare(${s.id})" style="color: var(--accent-rose); padding: 4px 10px; font-size: 11.5px;">Delete</button>
+                    <button type="button" class="btn-header" onclick="copyRemovalShareUrl('${escapeHtml(s.sharePath)}')" style="padding: 5px 11px; font-size: 11.5px;">Copy Link</button>
+                    <a href="${escapeHtml(s.sharePath)}" target="_blank" class="btn-header" style="padding: 5px 11px; font-size: 11.5px; text-decoration: none;">Open</a>
+                    <button type="button" class="btn-header" onclick="deleteRemovalShare(${s.id})" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 5px 11px; font-size: 11.5px;">Delete</button>
                 </div>
             </div>
         `;
@@ -4127,25 +4177,18 @@ function renderAdminSharesList() {
 }
 
 async function createRemovalShareLink() {
-    const title = document.getElementById('adminShareTitle')?.value?.trim() || '';
-    const note = document.getElementById('adminShareNote')?.value?.trim() || '';
-    const expiresHoursRaw = document.getElementById('adminShareExpiryHours')?.value?.trim() || '';
-    const expiresHours = expiresHoursRaw ? Number(expiresHoursRaw) : undefined;
-
     try {
         const res = await fetch('/api/admin/removal-shares', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             credentials: 'include',
-            body: JSON.stringify({ title, note, expiresHours })
+            body: JSON.stringify({})
         });
         const data = await res.json();
         if (data.success) {
             const fullUrl = `${window.location.origin}${data.share.sharePath}`;
-            try { await navigator.clipboard.writeText(fullUrl); showToast('Share link created & copied to clipboard!', 'success'); }
+            try { await navigator.clipboard.writeText(fullUrl); showToast('Share link created and copied to clipboard!', 'success'); }
             catch { showToast('Share link created!', 'success'); }
-            if (document.getElementById('adminShareTitle')) document.getElementById('adminShareTitle').value = '';
-            if (document.getElementById('adminShareNote')) document.getElementById('adminShareNote').value = '';
             loadAdminLibraryCleanup();
         } else {
             showToast(data.error || 'Failed to create share link', 'error');
@@ -4165,83 +4208,82 @@ async function copyRemovalShareUrl(sharePath) {
     }
 }
 
-async function toggleRemovalShareActive(id, isActive) {
-    const res = await fetch(`/api/admin/removal-shares/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ isActive })
-    });
-    const data = await res.json();
-    if (data.success) {
-        showToast(isActive ? 'Share link activated' : 'Share link revoked', 'info');
-        loadAdminLibraryCleanup();
-    } else {
-        showToast(data.error || 'Failed to update share link', 'error');
-    }
-}
-
 async function deleteRemovalShare(id) {
     const confirmed = await showConfirmModal({
         title: 'Delete Share Link',
-        message: 'Delete this share link? Mods will no longer be able to open it.',
+        message: 'Delete this link? Moderators will no longer be able to open it.',
         confirmText: 'Delete Link',
         type: 'danger'
     });
     if (!confirmed) return;
     await fetch(`/api/admin/removal-shares/${id}`, { method: 'DELETE', credentials: 'include' });
+    showToast('Share link deleted', 'info');
     loadAdminLibraryCleanup();
 }
 
-function renderAdminPendingDeletionsTable() {
-    const tbody = document.getElementById('adminPendingDeletionsBody');
-    if (!tbody) return;
+function renderAdminPendingDeletionsCards() {
+    const grid = document.getElementById('adminPendingDeletionsGrid');
+    const actionsBar = document.getElementById('cleanupPendingActionsBar');
+    if (!grid) return;
+
     if (adminPendingDeletions.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="7" style="text-align:center; padding: 20px; color: var(--text-muted);">No Mod removal requests awaiting approval.</td></tr>`;
+        if (actionsBar) actionsBar.style.display = 'none';
+        grid.innerHTML = `<div style="grid-column: 1 / -1; text-align: center; padding: 18px; color: var(--text-muted); font-size: 12.5px;">No moderator removal requests awaiting approval.</div>`;
         return;
     }
+    if (actionsBar) actionsBar.style.display = 'flex';
 
-    tbody.innerHTML = adminPendingDeletions.map(r => `
-        <tr>
-            <td><input type="checkbox" class="chk-pending-del" value="${r.id}"></td>
-            <td>
-                <div style="font-weight: 600; color: #fff;">${escapeHtml(r.title)}${r.year ? ` (${escapeHtml(r.year)})` : ''}</div>
-                <div style="font-size: 11px; color: var(--text-muted);">List: ${escapeHtml(r.shareTitle || 'Shared Form')}</div>
-            </td>
-            <td><span class="chip ${r.mediaType === 'series' ? 'best' : 'quality'}">${r.mediaType === 'series' ? 'TV Show' : 'Movie'}</span></td>
-            <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(r.physicalPath)}</td>
-            <td class="tabular-nums">${escapeHtml(r.sizeStr || formatBytesHuman(r.sizeBytes))}</td>
-            <td>
-                <div style="font-size: 12px; color: #fff;">${escapeHtml(r.requestedByName || 'Mod')}</div>
-                <div style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(r.reason || 'Marked for removal')}</div>
-            </td>
-            <td style="text-align: right; white-space: nowrap;">
-                <div style="display: inline-flex; gap: 6px;">
-                    <button type="button" class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 4px 8px;" onclick="approveDeletionRequestsByIds([${r.id}])">Approve &amp; Delete</button>
-                    <button type="button" class="btn-header" style="padding: 4px 8px;" onclick="rejectDeletionRequestsByIds([${r.id}])">Reject</button>
+    grid.innerHTML = adminPendingDeletions.map(r => {
+        const isChecked = selectedPendingRequestIds.has(r.id);
+        return `
+            <div class="cleanup-pending-card ${isChecked ? 'selected' : ''}">
+                <div class="cleanup-thumb-sm">
+                    ${renderCleanupPosterMarkup(r.posterUrl, r.title, true)}
                 </div>
-            </td>
-        </tr>
-    `).join('');
+                <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px;">
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 8px;">
+                        <label style="display: inline-flex; align-items: center; gap: 6px; cursor: pointer; min-width: 0;">
+                            <input type="checkbox" ${isChecked ? 'checked' : ''} onchange="togglePendingRequestCard(${r.id}, this.checked)" style="accent-color:#ef4444;">
+                            <strong style="color: #fff; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">${escapeHtml(r.title)}${r.year ? ` (${escapeHtml(r.year)})` : ''}</strong>
+                        </label>
+                        <span class="chip ${r.mediaType === 'series' ? 'best' : 'quality'}" style="font-size: 10px; flex-shrink: 0;">${r.mediaType === 'series' ? 'TV Show' : 'Movie'}</span>
+                    </div>
+                    <div class="cleanup-card-path" title="${escapeHtml(r.physicalPath)}">${escapeHtml(r.physicalPath)} · ${escapeHtml(r.sizeStr || formatBytesHuman(r.sizeBytes))}</div>
+                    <div style="font-size: 11px; color: #fcd34d;">By ${escapeHtml(r.requestedByName || 'Mod')}: ${escapeHtml(r.reason || 'Marked for removal')}</div>
+                    <div style="display: flex; gap: 6px; margin-top: auto; padding-top: 4px;">
+                        <button type="button" class="btn-header" style="flex: 1; color: #fff; background: #e11d48; border-color: #fb7185; padding: 4px 8px; font-size: 11.5px; font-weight: 600;" onclick="approveDeletionRequestsByIds([${r.id}])">Approve &amp; Delete (10s)</button>
+                        <button type="button" class="btn-header" style="padding: 4px 10px; font-size: 11.5px;" onclick="rejectDeletionRequestsByIds([${r.id}])">Reject</button>
+                    </div>
+                </div>
+            </div>
+        `;
+    }).join('');
 }
 
-function toggleAllPendingDeletionCheckboxes(checked) {
-    document.querySelectorAll('.chk-pending-del').forEach(cb => { cb.checked = checked; });
+function togglePendingRequestCard(id, checked) {
+    if (checked) selectedPendingRequestIds.add(id);
+    else selectedPendingRequestIds.delete(id);
+    renderAdminPendingDeletionsCards();
 }
 
-function getSelectedPendingDeletionIds() {
-    return Array.from(document.querySelectorAll('.chk-pending-del:checked')).map(cb => Number(cb.value));
+function toggleSelectAllPendingCards() {
+    if (selectedPendingRequestIds.size === adminPendingDeletions.length) {
+        selectedPendingRequestIds.clear();
+    } else {
+        for (const r of adminPendingDeletions) selectedPendingRequestIds.add(r.id);
+    }
+    renderAdminPendingDeletionsCards();
 }
 
 function approveSelectedDeletionRequests() {
-    const ids = getSelectedPendingDeletionIds();
-    if (ids.length === 0) return showToast('Select at least one request to approve', 'warning');
+    const ids = Array.from(selectedPendingRequestIds);
+    if (ids.length === 0) return showToast('Select at least one pending request', 'warning');
     approveDeletionRequestsByIds(ids);
 }
 
 function rejectSelectedDeletionRequests() {
-    const ids = getSelectedPendingDeletionIds();
-    if (ids.length === 0) return showToast('Select at least one request to reject', 'warning');
+    const ids = Array.from(selectedPendingRequestIds);
+    if (ids.length === 0) return showToast('Select at least one pending request', 'warning');
     rejectDeletionRequestsByIds(ids);
 }
 
@@ -4265,6 +4307,7 @@ async function approveDeletionRequestsByIds(ids) {
     });
     const data = await res.json();
     if (data.success) {
+        selectedPendingRequestIds.clear();
         registerScheduledDeletionBatch(data);
         loadAdminLibraryCleanup();
     } else {
@@ -4289,6 +4332,7 @@ async function rejectDeletionRequestsByIds(ids) {
     });
     const data = await res.json();
     if (data.success) {
+        selectedPendingRequestIds.clear();
         showToast(data.message || 'Rejected request(s)', 'info');
         loadAdminLibraryCleanup();
     } else {
@@ -4296,52 +4340,138 @@ async function rejectDeletionRequestsByIds(ids) {
     }
 }
 
-function renderAdminPhysicalLibraryTable(loadError) {
-    const tbody = document.getElementById('adminPhysicalLibraryBody');
-    if (!tbody) return;
+function setCleanupTypeFilter(filter) {
+    cleanupTypeFilter = filter || 'all';
+    document.querySelectorAll('[data-cleanup-filter]').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.cleanupFilter === cleanupTypeFilter);
+    });
+    renderAdminPhysicalLibraryCards();
+}
+
+function getFilteredSortedPhysicalItems() {
+    const q = (document.getElementById('adminPhysicalSearch')?.value || '').trim().toLowerCase();
+    const sortBy = document.getElementById('cleanupSortSelect')?.value || 'size_desc';
+
+    const list = adminPhysicalLibraryItems.filter(it => {
+        if (cleanupTypeFilter === 'movie' && it.mediaType !== 'movie') return false;
+        if (cleanupTypeFilter === 'series' && it.mediaType !== 'series') return false;
+        if (q) {
+            const matchTitle = (it.title || '').toLowerCase().includes(q);
+            const matchPath = (it.physicalPath || '').toLowerCase().includes(q);
+            const matchYear = (it.year || '').toLowerCase().includes(q);
+            if (!matchTitle && !matchPath && !matchYear) return false;
+        }
+        return true;
+    });
+
+    list.sort((a, b) => {
+        if (sortBy === 'title_asc') return (a.title || '').localeCompare(b.title || '');
+        if (sortBy === 'title_desc') return (b.title || '').localeCompare(a.title || '');
+        return Number(b.sizeBytes || 0) - Number(a.sizeBytes || 0);
+    });
+
+    return list;
+}
+
+function updateCleanupBulkSelectionUI(visibleList) {
+    const btnDel = document.getElementById('btnCleanupDeleteSelected');
+    const btnSel = document.getElementById('btnCleanupSelectVisible');
+    const count = selectedCleanupPaths.size;
+    if (btnDel) {
+        if (count > 0) {
+            const selectedBytes = adminPhysicalLibraryItems
+                .filter(it => selectedCleanupPaths.has(it.physicalPath))
+                .reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+            btnDel.style.display = 'inline-flex';
+            btnDel.textContent = `Delete Selected (${count} · ${formatBytesHuman(selectedBytes)})`;
+        } else {
+            btnDel.style.display = 'none';
+        }
+    }
+    if (btnSel && Array.isArray(visibleList)) {
+        const selectable = visibleList.filter(it => !it.scheduledRequest);
+        const allSelected = selectable.length > 0 && selectable.every(it => selectedCleanupPaths.has(it.physicalPath));
+        btnSel.textContent = allSelected ? 'Deselect All' : 'Select All';
+    }
+}
+
+function toggleCleanupCardSelection(origIdx, event) {
+    if (event) event.stopPropagation();
+    const item = adminPhysicalLibraryItems[origIdx];
+    if (!item || item.scheduledRequest) return;
+    if (selectedCleanupPaths.has(item.physicalPath)) selectedCleanupPaths.delete(item.physicalPath);
+    else selectedCleanupPaths.add(item.physicalPath);
+    renderAdminPhysicalLibraryCards();
+}
+
+function toggleSelectVisibleCleanupItems() {
+    const visible = getFilteredSortedPhysicalItems().filter(it => !it.scheduledRequest);
+    const allSelected = visible.length > 0 && visible.every(it => selectedCleanupPaths.has(it.physicalPath));
+    for (const it of visible) {
+        if (allSelected) selectedCleanupPaths.delete(it.physicalPath);
+        else selectedCleanupPaths.add(it.physicalPath);
+    }
+    renderAdminPhysicalLibraryCards();
+}
+
+function renderAdminPhysicalLibraryCards(loadError) {
+    const grid = document.getElementById('adminPhysicalLibraryGrid');
+    if (!grid) return;
     if (loadError) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(loadError)}</td></tr>`;
+        grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding: 36px 20px; color: var(--accent-rose);">${escapeHtml(loadError)}</div>`;
         return;
     }
 
-    const q = (document.getElementById('adminPhysicalSearch')?.value || '').trim().toLowerCase();
-    const filtered = adminPhysicalLibraryItems.filter(it =>
-        !q || (it.title || '').toLowerCase().includes(q) || (it.physicalPath || '').toLowerCase().includes(q)
-    );
+    const filtered = getFilteredSortedPhysicalItems();
+    updateCleanupBulkSelectionUI(filtered);
 
     if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">No physical media folders match your filter.</td></tr>`;
+        grid.innerHTML = `<div style="grid-column: 1 / -1; text-align:center; padding: 36px 20px; color: var(--text-muted);">No matching movies or TV shows found on disk.</div>`;
         return;
     }
 
-    tbody.innerHTML = filtered.map(it => {
+    grid.innerHTML = filtered.map(it => {
         const origIdx = adminPhysicalLibraryItems.indexOf(it);
         const isScheduled = Boolean(it.scheduledRequest);
+        const isSelected = selectedCleanupPaths.has(it.physicalPath);
+        const isSeries = it.mediaType === 'series';
+
+        const subTag = isSeries && it.seasonCount
+            ? `<span class="chip series-tag" style="font-size:10px;">${it.seasonCount} Season${it.seasonCount > 1 ? 's' : ''}</span>`
+            : `<span class="chip" style="font-size:10px; background:rgba(0,0,0,0.65);">${it.fileCount || 1} file${(it.fileCount || 1) > 1 ? 's' : ''}</span>`;
+
         return `
-            <tr>
-                <td><input type="checkbox" class="chk-phys-item" value="${origIdx}" ${isScheduled ? 'disabled' : ''}></td>
-                <td><div style="font-weight: 600; color: #fff;">${escapeHtml(it.title)}${it.year ? ` (${escapeHtml(it.year)})` : ''}</div></td>
-                <td><span class="chip ${it.mediaType === 'series' ? 'best' : 'quality'}">${it.mediaType === 'series' ? 'TV Show' : 'Movie'}</span></td>
-                <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(it.physicalPath)}</td>
-                <td class="tabular-nums">${escapeHtml(it.sizeStr)}</td>
-                <td style="text-align: right;">
+            <div class="cleanup-card ${isSelected ? 'selected' : ''}">
+                <div class="cleanup-poster-wrap" onclick="toggleCleanupCardSelection(${origIdx}, event)">
+                    ${renderCleanupPosterMarkup(it.posterUrl, it.title, false)}
+                    <div class="cleanup-poster-grad"></div>
+                    <label class="cleanup-card-checkbox-pill" onclick="event.stopPropagation()">
+                        <input type="checkbox" ${isSelected ? 'checked' : ''} ${isScheduled ? 'disabled' : ''} onchange="toggleCleanupCardSelection(${origIdx}, event)">
+                    </label>
+                    <div class="cleanup-card-size-pill tabular-nums">${escapeHtml(it.sizeStr)}</div>
+                    <div class="cleanup-card-bottom-tags">
+                        <span class="chip ${isSeries ? 'best' : 'quality'}" style="font-size:10px;">${isSeries ? 'TV Show' : 'Movie'}${it.year ? ` · ${escapeHtml(it.year)}` : ''}</span>
+                        ${subTag}
+                    </div>
+                </div>
+                <div class="cleanup-card-body">
+                    <div class="cleanup-card-title" title="${escapeHtml(it.title)}">${escapeHtml(it.title)}</div>
+                    <div class="cleanup-card-path" title="${escapeHtml(it.physicalPath)}">${escapeHtml(it.physicalPath)}</div>
+                    ${it.pendingRequest ? `<div style="font-size:10.5px; color:#fcd34d;">Mod Marked (${escapeHtml(it.pendingRequest.requestedByName || 'Mod')})</div>` : ''}
                     ${isScheduled
-                        ? `<span class="status-badge failed">Scheduled (Deleting)</span>`
-                        : `<button type="button" class="btn-header" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 4px 10px;" onclick="deletePhysicalItemsByIndices([${origIdx}])">Delete</button>`
+                        ? `<span class="status-badge failed" style="text-align:center; margin-top:auto;">Scheduled (Deleting)</span>`
+                        : `<button type="button" class="cleanup-card-delete-btn" onclick="deletePhysicalItemsByIndices([${origIdx}])">Delete from Disk</button>`
                     }
-                </td>
-            </tr>
+                </div>
+            </div>
         `;
     }).join('');
 }
 
-function toggleAllPhysicalItemCheckboxes(checked) {
-    document.querySelectorAll('.chk-phys-item:not(:disabled)').forEach(cb => { cb.checked = checked; });
-}
-
 function deleteSelectedPhysicalItems() {
-    const indices = Array.from(document.querySelectorAll('.chk-phys-item:checked')).map(cb => Number(cb.value));
-    if (indices.length === 0) return showToast('Select at least one movie or show folder to delete', 'warning');
+    const items = adminPhysicalLibraryItems.filter(it => selectedCleanupPaths.has(it.physicalPath));
+    if (items.length === 0) return showToast('Select at least one movie or show card to delete', 'warning');
+    const indices = items.map(it => adminPhysicalLibraryItems.indexOf(it));
     deletePhysicalItemsByIndices(indices);
 }
 
@@ -4365,6 +4495,7 @@ async function deletePhysicalItemsByIndices(indices) {
     });
     const data = await res.json();
     if (data.success) {
+        for (const it of items) selectedCleanupPaths.delete(it.physicalPath);
         registerScheduledDeletionBatch(data);
         loadAdminLibraryCleanup();
     } else {
@@ -4372,26 +4503,35 @@ async function deletePhysicalItemsByIndices(indices) {
     }
 }
 
-function renderAdminDeletionHistoryTable() {
-    const tbody = document.getElementById('adminDeletionHistoryBody');
-    if (!tbody) return;
+function renderAdminDeletionHistoryCards() {
+    const wrap = document.getElementById('adminDeletionHistoryGrid');
+    if (!wrap) return;
     if (adminDeletionHistory.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--text-muted);">No deletion audit records yet.</td></tr>`;
+        wrap.innerHTML = `<div style="text-align:center; padding: 18px; color: var(--text-muted); font-size: 12.5px;">No deletion audit records yet.</div>`;
         return;
     }
 
-    tbody.innerHTML = adminDeletionHistory.map(h => {
+    wrap.innerHTML = adminDeletionHistory.slice(0, 25).map(h => {
         const badgeClass = h.status === 'deleted' ? 'completed' : (h.status === 'failed' ? 'failed' : 'paused');
         const ts = h.deletedAt || h.updatedAt || h.createdAt;
         return `
-            <tr>
-                <td style="font-weight: 600; color: #fff;">${escapeHtml(h.title)}</td>
-                <td style="font-family: monospace; font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(h.physicalPath)}</td>
-                <td class="tabular-nums">${escapeHtml(h.freedBytes ? formatBytesHuman(h.freedBytes) : (h.sizeStr || '0 B'))}</td>
-                <td><span class="status-badge ${badgeClass}">${escapeHtml(h.status)}</span></td>
-                <td style="font-size: 11.5px; color: var(--text-secondary);">${escapeHtml(h.approvedByName || h.requestedByName || 'Admin')}</td>
-                <td style="font-size: 11.5px; color: var(--text-muted);">${ts ? new Date(ts).toLocaleString() : '-'}</td>
-            </tr>
+            <div class="cleanup-history-item">
+                <div style="display: flex; align-items: center; gap: 10px; min-width: 220px; flex: 1;">
+                    <div class="cleanup-thumb-sm" style="width: 38px; height: 54px;">
+                        ${renderCleanupPosterMarkup(h.posterUrl, h.title, true)}
+                    </div>
+                    <div style="min-width: 0;">
+                        <div style="font-weight: 600; color: #fff; font-size: 13px;">${escapeHtml(h.title)}</div>
+                        <div class="cleanup-card-path">${escapeHtml(h.physicalPath)}</div>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                    <span class="tabular-nums" style="font-size: 12px; font-weight: 600; color: #fff;">${escapeHtml(h.freedBytes ? formatBytesHuman(h.freedBytes) : (h.sizeStr || '0 B'))}</span>
+                    <span class="status-badge ${badgeClass}">${escapeHtml(h.status)}</span>
+                    <span style="font-size: 11px; color: var(--text-secondary);">${escapeHtml(h.approvedByName || h.requestedByName || 'Admin')}</span>
+                    <span style="font-size: 11px; color: var(--text-muted);">${ts ? new Date(ts).toLocaleString() : '-'}</span>
+                </div>
+            </div>
         `;
     }).join('');
 }
@@ -7084,17 +7224,20 @@ window.handleNewRequestSubmit = handleNewRequestSubmit;
 // Expose Admin Library Cleanup & 10s Cancellation globals
 window.deleteJellyfinCardFromDisk = deleteJellyfinCardFromDisk;
 window.loadAdminLibraryCleanup = loadAdminLibraryCleanup;
+window.renderCleanupImgFallback = renderCleanupImgFallback;
 window.createRemovalShareLink = createRemovalShareLink;
 window.copyRemovalShareUrl = copyRemovalShareUrl;
-window.toggleRemovalShareActive = toggleRemovalShareActive;
 window.deleteRemovalShare = deleteRemovalShare;
-window.toggleAllPendingDeletionCheckboxes = toggleAllPendingDeletionCheckboxes;
+window.togglePendingRequestCard = togglePendingRequestCard;
+window.toggleSelectAllPendingCards = toggleSelectAllPendingCards;
 window.approveSelectedDeletionRequests = approveSelectedDeletionRequests;
 window.rejectSelectedDeletionRequests = rejectSelectedDeletionRequests;
 window.approveDeletionRequestsByIds = approveDeletionRequestsByIds;
 window.rejectDeletionRequestsByIds = rejectDeletionRequestsByIds;
-window.renderAdminPhysicalLibraryTable = renderAdminPhysicalLibraryTable;
-window.toggleAllPhysicalItemCheckboxes = toggleAllPhysicalItemCheckboxes;
+window.setCleanupTypeFilter = setCleanupTypeFilter;
+window.toggleCleanupCardSelection = toggleCleanupCardSelection;
+window.toggleSelectVisibleCleanupItems = toggleSelectVisibleCleanupItems;
+window.renderAdminPhysicalLibraryCards = renderAdminPhysicalLibraryCards;
 window.deleteSelectedPhysicalItems = deleteSelectedPhysicalItems;
 window.deletePhysicalItemsByIndices = deletePhysicalItemsByIndices;
 window.cancelScheduledLibraryBatch = cancelScheduledLibraryBatch;
