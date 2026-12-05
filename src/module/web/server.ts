@@ -31,6 +31,7 @@ import { parseMediaWithAI, formatMediaJobTitle, formatMediaFileName } from "../a
 import { notifyFlickWebhook, autoSearchAndDownloadForRequest, syncFromFlickDatabase } from "../flick/webhook.js";
 
 const app = express();
+app.set("trust proxy", 1);
 app.use(express.json({ limit: "50mb", type: ["application/json", "text/plain", "application/*+json"] }));
 app.use(cookieParser());
 
@@ -3741,6 +3742,16 @@ app.get("/register", async (req, res) => {
     res.send(getRegisterPage());
 });
 
+app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    const status = typeof err?.status === "number" ? err.status : (typeof err?.statusCode === "number" ? err.statusCode : 400);
+    if (err?.type === "entity.parse.failed" || err?.type === "request.aborted" || err instanceof SyntaxError) {
+        return res.status(400).json({ error: "Invalid or truncated request body" });
+    }
+    console.error(`[WEB] Request error on ${req.method} ${req.originalUrl}:`, err?.message || err);
+    res.status(status >= 400 && status < 600 ? status : 500).json({ error: err?.message || "Internal server error" });
+});
+
 // ─── HELPERS ───
 
 async function updateDB(requestId: string, updates: Record<string, any>) {
@@ -5743,6 +5754,10 @@ export function startServer(port: number) {
         console.log(`[WEB] Server running at http://localhost:${port}`);
         console.log(`[WEB] Dashboard: http://localhost:${port}/`);
     });
+    // Must exceed cloudflared's 90s origin keepAliveTimeout to avoid keep-alive reset races
+    server.keepAliveTimeout = 95_000;
+    server.headersTimeout = 100_000;
+    server.requestTimeout = 300_000;
     return server;
 }
 

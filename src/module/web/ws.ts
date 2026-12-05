@@ -5,6 +5,7 @@ interface WSClient {
     ws: WebSocket;
     userId?: number;
     role?: string;
+    isAlive?: boolean;
 }
 
 const clients: Set<WSClient> = new Set();
@@ -13,9 +14,13 @@ export function setupWebSocket(server: Server) {
     const wss = new WebSocketServer({ server, path: "/ws" });
 
     wss.on("connection", (ws: WebSocket) => {
-        const client: WSClient = { ws };
+        const client: WSClient = { ws, isAlive: true };
         clients.add(client);
         console.log(`[WS] Client connected (total: ${clients.size})`);
+
+        ws.on("pong", () => {
+            client.isAlive = true;
+        });
 
         ws.on("message", (data) => {
             try {
@@ -39,6 +44,32 @@ export function setupWebSocket(server: Server) {
 
         // Send initial connection confirmation
         ws.send(JSON.stringify({ type: "connected", timestamp: Date.now() }));
+    });
+
+    // Keep idle tunnel WebSocket connections alive before Cloudflare's 100s timeout
+    const heartbeat = setInterval(() => {
+        for (const client of clients) {
+            if (client.ws.readyState !== WebSocket.OPEN) {
+                clients.delete(client);
+                continue;
+            }
+            if (client.isAlive === false) {
+                clients.delete(client);
+                client.ws.terminate();
+                continue;
+            }
+            client.isAlive = false;
+            try {
+                client.ws.ping();
+            } catch {
+                clients.delete(client);
+            }
+        }
+    }, 30_000);
+    heartbeat.unref?.();
+
+    wss.on("close", () => {
+        clearInterval(heartbeat);
     });
 
     console.log("[WS] WebSocket server ready on /ws");
