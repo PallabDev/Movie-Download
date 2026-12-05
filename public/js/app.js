@@ -97,12 +97,19 @@ window.fetch = async function(...args) {
     }
     if (res && typeof res.json === 'function') {
         res.json = async function() {
-            const text = await res.text();
-            if (!text || !text.trim()) {
+            let text = '';
+            try {
+                text = await res.text();
+            } catch {
+                const status = res.status || 500;
+                return { success: false, error: `Failed to read server response (HTTP ${status})` };
+            }
+            const cleanText = String(text || '').replace(/^\uFEFF/, '').trim();
+            if (!cleanText) {
                 return res.ok ? {} : { success: false, error: `Empty response (HTTP ${res.status || 500})` };
             }
             try {
-                return JSON.parse(text);
+                return JSON.parse(cleanText);
             } catch {
                 const status = res.status || 500;
                 const msg = (status === 502 || status === 504)
@@ -4841,14 +4848,14 @@ function saveReleasesSessionCache() {
             scrollTop: releasesState.savedScrollTop,
             filtersKey: getReleasesFiltersKey()
         };
-        sessionStorage.setItem('releases_catalog_cache_v2', JSON.stringify(cache));
+        sessionStorage.setItem('releases_catalog_cache_v3', JSON.stringify(cache));
         sessionStorage.setItem('releases_saved_scroll', String(releasesState.savedScrollTop));
     } catch {}
 }
 
 function loadReleasesSessionCache() {
     try {
-        const raw = sessionStorage.getItem('releases_catalog_cache_v2');
+        const raw = sessionStorage.getItem('releases_catalog_cache_v3');
         if (!raw) return null;
         const cache = JSON.parse(raw);
         if (!cache || cache.filtersKey !== getReleasesFiltersKey()) {
@@ -4862,6 +4869,7 @@ function loadReleasesSessionCache() {
 
 function clearReleasesSessionCache() {
     try {
+        sessionStorage.removeItem('releases_catalog_cache_v3');
         sessionStorage.removeItem('releases_catalog_cache_v2');
         sessionStorage.removeItem('releases_catalog_cache');
         sessionStorage.removeItem('releases_saved_scroll');
@@ -5230,14 +5238,18 @@ async function loadNewReleases(page = null, updateUrl = true, preserveScroll = f
 
         const [releasesRes, statsRes] = await Promise.all([
             fetch(`/api/new-releases?${queryParams.toString()}`, { credentials: 'include' }),
-            fetch('/api/new-releases/stats', { credentials: 'include' })
+            fetch('/api/new-releases/stats', { credentials: 'include' }).catch(() => null)
         ]);
 
         const data = await releasesRes.json();
-        const stats = await statsRes.json();
+        const stats = statsRes ? await statsRes.json().catch(() => null) : null;
+
+        if (!releasesRes.ok || data?.success === false || (data?.error && !Array.isArray(data?.releases))) {
+            throw new Error(data?.error || data?.message || `Failed to load catalog (HTTP ${releasesRes.status})`);
+        }
 
         // Update stats and badges
-        if (stats) {
+        if (stats && !stats.error) {
             const countAll = document.getElementById('relCountAll');
             const countMovie = document.getElementById('relCountMovie');
             const countSeries = document.getElementById('relCountSeries');
@@ -5254,8 +5266,8 @@ async function loadNewReleases(page = null, updateUrl = true, preserveScroll = f
         if (releasesState.items.length === 0) {
             grid.innerHTML = `
                 <div style="grid-column: 1 / -1; text-align: center; padding: 60px 20px; color: var(--text-muted);">
-                    <div style="font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 4px;">No matching releases found</div>
-                    <div style="font-size: 12.5px;">Try changing your search query or industry filters.</div>
+                    <div style="font-size: 15px; font-weight: 600; color: #fff; margin-bottom: 4px;">No scraper-available releases found</div>
+                    <div style="font-size: 12.5px;">Try changing your search query, industry, or OTT platform filters.</div>
                 </div>
             `;
             return;
@@ -5462,7 +5474,17 @@ async function loadMoreReleases() {
 
         const res = await fetch(`/api/new-releases?${queryParams.toString()}`, { credentials: 'include' });
         const data = await res.json();
-        const newItems = data.releases || [];
+        if (!res.ok || data?.success === false || (data?.error && !Array.isArray(data?.releases))) {
+            throw new Error(data?.error || data?.message || `Failed to load more releases (HTTP ${res.status})`);
+        }
+        const rawNewItems = data.releases || [];
+        const existingKeys = new Set((releasesState.items || []).map(x => `${x.mediaType}_${x.tmdbId}`));
+        const newItems = rawNewItems.filter(x => {
+            const k = `${x.mediaType}_${x.tmdbId}`;
+            if (existingKeys.has(k)) return false;
+            existingKeys.add(k);
+            return true;
+        });
 
         if (newItems.length > 0) {
             releasesState.page = nextPage;
@@ -5472,9 +5494,11 @@ async function loadMoreReleases() {
 
             renderReleaseCards(newItems, true); // true = append
             saveReleasesSessionCache();
+        } else if (rawNewItems.length > 0) {
+            releasesState.page = nextPage;
         }
 
-        if (releasesState.page >= releasesState.totalPages || newItems.length === 0) {
+        if (releasesState.page >= releasesState.totalPages || rawNewItems.length === 0) {
             showReleasesEndIndicator();
             if (releasesState.scrollObserver) {
                 releasesState.scrollObserver.disconnect();
@@ -5485,6 +5509,7 @@ async function loadMoreReleases() {
         }
     } catch (err) {
         console.error('Failed to load more releases:', err);
+        showToast(err.message || 'Failed to load more releases', 'error');
         showReleasesLoader(false);
     } finally {
         releasesState.loadingMore = false;
@@ -5781,6 +5806,9 @@ async function searchScraperForPicker(searchTitle, year, type) {
         });
 
         const data = await res.json();
+        if (!res.ok || data?.success === false || (data?.error && !Array.isArray(data?.results))) {
+            throw new Error(data?.error || data?.message || `Search failed (HTTP ${res.status})`);
+        }
         downloadPickerState.searchId = data.searchId;
         const results = data.results || [];
         downloadPickerState.scraperResults = results;
@@ -6582,6 +6610,9 @@ async function loadTrendingMedia(page = 1, updateUrl = true) {
 
         const res = await fetch(`/api/trending?${queryParams.toString()}`, { credentials: 'include' });
         const data = await res.json();
+        if (!res.ok || data?.success === false || (data?.error && !Array.isArray(data?.items))) {
+            throw new Error(data?.error || data?.message || `Failed to load trending media (HTTP ${res.status})`);
+        }
 
         trendingState.items = data.items || [];
         trendingState.total = data.pagination?.total || 0;
@@ -6718,6 +6749,9 @@ async function loadPopularMedia(page = 1, updateUrl = true) {
 
         const res = await fetch(`/api/popular?${queryParams.toString()}`, { credentials: 'include' });
         const data = await res.json();
+        if (!res.ok || data?.success === false || (data?.error && !Array.isArray(data?.items))) {
+            throw new Error(data?.error || data?.message || `Failed to load popular media (HTTP ${res.status})`);
+        }
 
         popularState.items = data.items || [];
         popularState.total = data.pagination?.total || 0;

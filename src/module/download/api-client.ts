@@ -3,6 +3,8 @@
  * Search and resolve 10Gbps CDN download links for movies and TV series
  */
 
+import { safeReadJson } from "../../common/utils/http.js";
+
 export const DL_API_BASE_URL = process.env.DL_API_BASE_URL || "http://localhost:8000";
 
 export interface SearchResultItem {
@@ -77,7 +79,11 @@ export async function testScraperSource(url: string, sourceType = "hdhub4u"): Pr
             signal: AbortSignal.timeout(15000)
         });
         if (res.ok) {
-            return await res.json();
+            const parsed = await safeReadJson(res, "Scraper test");
+            if (!parsed.ok) {
+                return { success: false, status: "error", latency_ms: 0, message: parsed.error || "Scraper returned non-JSON response" };
+            }
+            return parsed.data;
         }
         return { success: false, status: "error", latency_ms: 0, message: `Scraper test returned status ${res.status}` };
     } catch (err: any) {
@@ -119,7 +125,11 @@ export async function searchMedia(query: string, sources?: ScraperSourceConfig[]
                 });
 
                 if (res.ok) {
-                    const data = await res.json();
+                    const parsed = await safeReadJson(res, "Scraper multi-search");
+                    if (!parsed.ok) {
+                        throw new Error(parsed.error || "Scraper multi-search returned invalid JSON");
+                    }
+                    const data = parsed.data;
                     const list = Array.isArray(data) ? data : (Array.isArray(data?.results) ? data.results : []);
                     if (list.length > 0) {
                         return list.map((r: any) => ({
@@ -155,10 +165,16 @@ export async function searchMedia(query: string, sources?: ScraperSourceConfig[]
             });
 
             if (!res.ok) {
-                throw new Error(`Search API returned status ${res.status}: ${res.statusText}`);
+                const errParsed = await safeReadJson<any>(res, "Scraper search");
+                const detail = errParsed.data?.detail || errParsed.data?.error || errParsed.error || res.statusText;
+                throw new Error(`Search API returned status ${res.status}: ${detail}`);
             }
 
-            const data = await res.json();
+            const parsed = await safeReadJson(res, "Scraper search");
+            if (!parsed.ok) {
+                throw new Error(parsed.error || "Scraper search returned invalid JSON");
+            }
+            const data = parsed.data;
             if (!Array.isArray(data)) {
                 return [];
             }
@@ -215,10 +231,16 @@ export async function getDownloadLinks(targetUrl: string, bypassCache = false, m
             });
 
             if (!res.ok) {
-                throw new Error(`Download API returned status ${res.status}: ${res.statusText}`);
+                const errParsed = await safeReadJson<any>(res, "Scraper download");
+                const detail = errParsed.data?.detail || errParsed.data?.error || errParsed.error || res.statusText;
+                throw new Error(`Download API returned status ${res.status}: ${detail}`);
             }
 
-            const data: DownloadDetails = await res.json();
+            const parsed = await safeReadJson<DownloadDetails>(res, "Scraper download");
+            if (!parsed.ok || !parsed.data) {
+                throw new Error(parsed.error || "Scraper download endpoint returned non-JSON response");
+            }
+            const data: DownloadDetails = parsed.data;
             if (data && data.downloads && Object.keys(data.downloads).length > 0) {
                 downloadLinksCache.set(cacheKey, { data, timestamp: Date.now() });
             }
@@ -313,7 +335,12 @@ async function resolveCandidateUrlToAliveServers(
         });
         if (!res.ok) return { name: fallbackName, servers: [], fileSize: "" };
 
-        const data: any = await res.json();
+        const parsed = await safeReadJson<any>(res, "Scraper resolve");
+        if (!parsed.ok || !parsed.data) {
+            console.warn(`[DL-API] Candidate resolve returned non-JSON (${url}): ${parsed.error}`);
+            return { name: fallbackName, servers: [], fileSize: "" };
+        }
+        const data: any = parsed.data;
         const rawServers: DownloadServer[] = data.final_downloads || [];
         const usableServers = rawServers.filter(s =>
             s.download_url && !isBareHomepageUrl(s.download_url) && !MEDIATOR_ONLY_REGEX.test(s.download_url)
@@ -1334,7 +1361,11 @@ export async function getMediaFormatDetails(targetUrl: string, bypassCache = fal
         });
 
         if (res.ok) {
-            const rawData = await res.json();
+            const parsedRaw = await safeReadJson<any>(res, "Scraper details");
+            if (!parsedRaw.ok || !parsedRaw.data) {
+                throw new Error(parsedRaw.error || "Scraper details endpoint returned non-JSON response");
+            }
+            const rawData = parsedRaw.data;
             const parsed = parseRawScrapedDetails(rawData, targetUrl);
             if (parsed && ((parsed.seriesBatches && parsed.seriesBatches.length > 0) || (parsed.seriesEpisodes && parsed.seriesEpisodes.length > 0) || (parsed.movieFormats && parsed.movieFormats.length > 0))) {
                 mediaDetailsFormatCache.set(cacheKey, { data: parsed, timestamp: Date.now() });
@@ -1360,4 +1391,117 @@ export async function getMediaFormatDetails(targetUrl: string, bypassCache = fal
         throw e;
     }
 }
+
+export interface ScraperAvailabilityCheckItem {
+    key: string;
+    title: string;
+    originalTitle?: string;
+    year?: string;
+    ottYear?: string;
+    mediaType?: "movie" | "series" | string;
+}
+
+export interface ScraperAvailabilityEntry {
+    available: boolean;
+    matchedSources: string[];
+    sampleTitle?: string;
+}
+
+/**
+ * Batch verifies media availability against the enabled scraper sources via Python scraper service.
+ */
+export async function checkScraperBatchAvailability(
+    items: ScraperAvailabilityCheckItem[],
+    sources?: ScraperSourceConfig[],
+    deepCheck = false
+): Promise<Record<string, ScraperAvailabilityEntry>> {
+    if (!items || items.length === 0) return {};
+
+    const results: Record<string, ScraperAvailabilityEntry> = {};
+    const chunkSize = 75;
+    const mappedSources = Array.isArray(sources) && sources.length > 0
+        ? sources.map(s => ({
+            name: s.name,
+            type: s.type,
+            base_url: s.baseUrl,
+            enabled: s.enabled,
+        }))
+        : undefined;
+
+    for (let i = 0; i < items.length; i += chunkSize) {
+        const chunk = items.slice(i, i + chunkSize);
+        const endpoint = `${DL_API_BASE_URL}/api/scrape/check-availability`;
+        const res = await fetch(endpoint, {
+            method: "POST",
+            headers: {
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+            },
+            body: JSON.stringify({
+                items: chunk,
+                sources: mappedSources,
+                deepCheck,
+            }),
+            signal: AbortSignal.timeout(deepCheck ? 25000 : 15000),
+        });
+
+        const parsed = await safeReadJson<{ success?: boolean; results?: Record<string, ScraperAvailabilityEntry>; error?: string; detail?: string }>(
+            res,
+            "Scraper availability check"
+        );
+        if (!res.ok || !parsed.ok || !parsed.data?.results) {
+            throw new Error(
+                parsed.data?.detail ||
+                parsed.data?.error ||
+                parsed.error ||
+                `Scraper availability check failed (HTTP ${res.status})`
+            );
+        }
+
+        Object.assign(results, parsed.data.results);
+    }
+
+    return results;
+}
+
+/**
+ * Filters an array of media items down to only those verified available in configured scrapers.
+ */
+export async function filterMediaItemsByScraperAvailability<
+    T extends {
+        tmdbId?: number | string;
+        mediaType?: string;
+        title: string;
+        originalTitle?: string;
+        year?: string;
+        ottReleaseDate?: string;
+        releaseDate?: string;
+    }
+>(items: T[], sources?: ScraperSourceConfig[], deepCheck = false): Promise<T[]> {
+    if (!items || items.length === 0) return [];
+    if (Array.isArray(sources) && sources.filter(s => s.enabled !== false).length === 0) {
+        return [];
+    }
+
+    const payload: ScraperAvailabilityCheckItem[] = items.map((it, idx) => {
+        const mediaType = it.mediaType === "series" ? "series" : "movie";
+        const key = `${mediaType}:${it.tmdbId ?? idx}:${it.title}`;
+        return {
+            key,
+            title: it.title || "",
+            originalTitle: it.originalTitle || "",
+            year: (it.year || (it.releaseDate || "").slice(0, 4) || "").slice(0, 4),
+            ottYear: ((it.ottReleaseDate || "").slice(0, 4) || "").slice(0, 4),
+            mediaType,
+        };
+    });
+
+    const availMap = await checkScraperBatchAvailability(payload, sources, deepCheck);
+    return items.filter((it, idx) => {
+        const key = payload[idx].key;
+        const entry = availMap[key];
+        return Boolean(entry?.available);
+    });
+}
+
 

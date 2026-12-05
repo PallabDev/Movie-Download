@@ -2,6 +2,7 @@ import express from "express";
 import cookieParser from "cookie-parser";
 import { randomBytes } from "node:crypto";
 import { env } from "../../common/utils/env.js";
+import { safeReadJson } from "../../common/utils/http.js";
 import { db, schema } from "../../common/db/index.js";
 import { eq, or, and, desc, like, ilike, sql, count, inArray } from "drizzle-orm";
 import { register, login, extractUser, extractUserAsync, tryRefreshToken, getAllUsers, getUserById, updateUser, deleteUser, type UserRole } from "../../common/auth/auth.js";
@@ -22,10 +23,11 @@ import {
     syncIndianOTTReleasesToDB,
     discoverIndianOTTReleases,
     discoverComprehensiveOTTMedia,
-    fetchCuratedOTTMedia
+    fetchCuratedOTTMedia,
+    clearComprehensiveCatalogCache
 } from "../../common/tmdb/client.js";
 import { cleanSeriesTitleAndSeason, isDownloadPathOnDisk, deleteDownloadedFile } from "../download/downloader.js";
-import { searchMedia, getDownloadLinks, getMediaFormatDetails, resolveSpecificFormatLink, selectBest720pQuality, sortServersByPriority, parseAvailableMediaFormats, cleanFileSize, testScraperSource } from "../download/api-client.js";
+import { searchMedia, getDownloadLinks, getMediaFormatDetails, resolveSpecificFormatLink, selectBest720pQuality, sortServersByPriority, parseAvailableMediaFormats, cleanFileSize, testScraperSource, filterMediaItemsByScraperAvailability, type ScraperSourceConfig } from "../download/api-client.js";
 import { handleChat } from "./chat.js";
 import { parseMediaWithAI, formatMediaJobTitle, formatMediaFileName } from "../ai/cleaner.js";
 import { notifyFlickWebhook, autoSearchAndDownloadForRequest, syncFromFlickDatabase } from "../flick/webhook.js";
@@ -258,6 +260,45 @@ async function getOrSeedScraperSources() {
     }
 }
 
+let cachedEnabledScraperSources: { list: ScraperSourceConfig[]; key: string; fetchedAt: number } | null = null;
+const ENABLED_SOURCES_CACHE_TTL_MS = 60_000;
+
+function invalidateScraperCatalogCaches() {
+    cachedEnabledScraperSources = null;
+    clearComprehensiveCatalogCache();
+}
+
+async function getEnabledScraperSourcesForCatalog(): Promise<{ list: ScraperSourceConfig[]; key: string }> {
+    const now = Date.now();
+    if (cachedEnabledScraperSources && now - cachedEnabledScraperSources.fetchedAt < ENABLED_SOURCES_CACHE_TTL_MS) {
+        return { list: cachedEnabledScraperSources.list, key: cachedEnabledScraperSources.key };
+    }
+    const allSources = await getOrSeedScraperSources();
+    const enabled = allSources
+        .filter((s: any) => s.enabled !== false)
+        .map((s: any) => ({
+            name: s.name,
+            type: s.type,
+            baseUrl: s.baseUrl,
+            enabled: Boolean(s.enabled),
+            priority: s.priority,
+        }));
+    const key = enabled.map((s) => `${s.type}:${s.baseUrl}`).sort().join("|") || "none";
+    cachedEnabledScraperSources = { list: enabled, key, fetchedAt: now };
+    return { list: enabled, key };
+}
+
+async function createScraperAvailabilityFilter() {
+    const { list, key } = await getEnabledScraperSourcesForCatalog();
+    return {
+        availabilityCacheKey: key,
+        availabilityCheck: async (items: any[], deepCheck = false) => {
+            if (!items || items.length === 0 || list.length === 0) return [];
+            return await filterMediaItemsByScraperAvailability(items, list, deepCheck);
+        },
+    };
+}
+
 app.get("/api/admin/sources", requireAdmin, async (_req, res) => {
     try {
         const sources = await getOrSeedScraperSources();
@@ -280,6 +321,7 @@ app.post("/api/admin/sources", requireAdmin, async (req, res) => {
             headers: headers || null,
             metadata: metadata || null
         }).returning();
+        invalidateScraperCatalogCaches();
         res.json({ success: true, source: created });
     } catch (err: any) {
         res.status(400).json({ error: err.message });
@@ -301,6 +343,7 @@ app.put("/api/admin/sources/:id", requireAdmin, async (req, res) => {
             ...(metadata !== undefined ? { metadata } : {}),
             updatedAt: new Date()
         }).where(eq(schema.scraperSources.id, id)).returning();
+        invalidateScraperCatalogCaches();
         res.json({ success: true, source: updated });
     } catch (err: any) {
         res.status(400).json({ error: err.message });
@@ -317,6 +360,7 @@ app.post("/api/admin/sources/toggle/:id", requireAdmin, async (req, res) => {
             enabled: !src.enabled,
             updatedAt: new Date()
         }).where(eq(schema.scraperSources.id, id)).returning();
+        invalidateScraperCatalogCaches();
         res.json({ success: true, source: updated });
     } catch (err: any) {
         res.status(400).json({ error: err.message });
@@ -328,6 +372,7 @@ app.delete("/api/admin/sources/:id", requireAdmin, async (req, res) => {
         const id = Number(req.params.id);
         if (!id || isNaN(id)) return res.status(400).json({ error: "Invalid source ID" });
         await db.delete(schema.scraperSources).where(eq(schema.scraperSources.id, id));
+        invalidateScraperCatalogCaches();
         res.json({ success: true });
     } catch (err: any) {
         res.status(400).json({ error: err.message });
@@ -416,12 +461,13 @@ async function getPhysicalLibraryCatalog(filterShareLinkId?: number): Promise<{
 
     try {
         const mmRes = await fetch(`${MEDIA_MANAGER_URL}/api/library/items`, { signal: AbortSignal.timeout(10000) });
-        const mmData: any = await mmRes.json().catch(() => ({}));
+        const mmParsed = await safeReadJson<any>(mmRes, "Media Manager");
+        const mmData: any = mmParsed.ok ? mmParsed.data : {};
         if (mmRes.ok && Array.isArray(mmData.items)) {
             physicalItems = mmData.items;
             mediaManagerOnline = true;
         } else {
-            mmError = mmData.message || mmData.error || `Media Manager returned HTTP ${mmRes.status}`;
+            mmError = mmData.message || mmData.error || mmParsed.error || `Media Manager returned HTTP ${mmRes.status}`;
         }
     } catch (err: any) {
         mmError = `Media Manager unreachable: ${err?.message || String(err)}`;
@@ -531,7 +577,8 @@ async function executeScheduledLibraryDeletionBatch(batchId: string) {
             body: JSON.stringify({ targetPaths }),
             signal: AbortSignal.timeout(30000),
         });
-        const mmData: any = await mmRes.json().catch(() => ({}));
+        const mmParsed = await safeReadJson<any>(mmRes, "Media Manager");
+        const mmData: any = mmParsed.ok ? mmParsed.data : {};
 
         const deletedByPath = new Map<string, any>();
         for (const d of mmData.deleted || []) {
@@ -1555,6 +1602,8 @@ app.get("/api/new-releases", requireMod, async (req: any, res) => {
         const search = (req.query.search as string || "").trim();
         const sort = (req.query.sort as string || "date_desc").toLowerCase();
 
+        const scraperFilter = await createScraperAvailabilityFilter();
+
         const [discovery, jfMedia] = await Promise.all([
             discoverComprehensiveOTTMedia({
                 page,
@@ -1564,6 +1613,7 @@ app.get("/api/new-releases", requireMod, async (req: any, res) => {
                 industry,
                 search,
                 sort,
+                ...scraperFilter,
             }),
             getCachedJellyfinMedia()
         ]);
@@ -1780,6 +1830,8 @@ app.get("/api/trending", requireMod, async (req: any, res) => {
         const page = Math.max(1, Number(req.query.page) || 1);
         const search = (req.query.search as string || "").trim();
 
+        const scraperFilter = await createScraperAvailabilityFilter();
+
         const result = await fetchCuratedOTTMedia({
             mode: "trending",
             window,
@@ -1788,6 +1840,7 @@ app.get("/api/trending", requireMod, async (req: any, res) => {
             page,
             search,
             limit: 100,
+            ...scraperFilter,
         });
 
         const jfMedia = await getCachedJellyfinMedia();
@@ -1825,6 +1878,8 @@ app.get("/api/popular", requireMod, async (req: any, res) => {
         const page = Math.max(1, Number(req.query.page) || 1);
         const search = (req.query.search as string || "").trim();
 
+        const scraperFilter = await createScraperAvailabilityFilter();
+
         const result = await fetchCuratedOTTMedia({
             mode: "popular",
             window,
@@ -1833,6 +1888,7 @@ app.get("/api/popular", requireMod, async (req: any, res) => {
             page,
             search,
             limit: 100,
+            ...scraperFilter,
         });
 
         const jfMedia = await getCachedJellyfinMedia();
@@ -3628,11 +3684,14 @@ async function proxyMediaManager(res: express.Response, path: string, options: R
             headers: { "Content-Type": "application/json" },
             ...options,
         });
-        const data: any = await response.json().catch(() => ({}));
-        if (response.ok && data && typeof data === 'object') {
-            data.success = (data.status !== 'error');
+        const parsed = await safeReadJson<any>(response, "Media Manager");
+        const data: any = parsed.ok && parsed.data && typeof parsed.data === "object"
+            ? parsed.data
+            : { success: false, error: parsed.error || `Media Manager returned HTTP ${response.status}` };
+        if (response.ok && parsed.ok && data && typeof data === "object") {
+            data.success = (data.status !== "error");
         }
-        res.status(response.status).json(data);
+        res.status(parsed.ok || !response.ok ? response.status : 502).json(data);
     } catch (err: any) {
         res.status(502).json({ success: false, error: `Media Manager offline or unreachable: ${err.message}` });
     }
@@ -3647,15 +3706,18 @@ app.post("/api/media/move", requireMod, async (req, res) => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(req.body),
         });
-        const data: any = await response.json().catch(() => ({}));
-        if (response.ok && data && typeof data === 'object') {
-            data.success = (data.status !== 'error');
+        const parsed = await safeReadJson<any>(response, "Media Manager");
+        const data: any = parsed.ok && parsed.data && typeof parsed.data === "object"
+            ? parsed.data
+            : { success: false, error: parsed.error || `Media Manager returned HTTP ${response.status}` };
+        if (response.ok && parsed.ok && data && typeof data === "object") {
+            data.success = (data.status !== "error");
             // Proactively trigger Jellyfin library refresh
             import("../../common/jellyfin/client.js").then(({ refreshJellyfinLibrary }) => {
                 refreshJellyfinLibrary().catch(() => {});
             });
         }
-        res.status(response.status).json(data);
+        res.status(parsed.ok || !response.ok ? response.status : 502).json(data);
     } catch (err: any) {
         res.status(502).json({ success: false, error: `Media Manager offline or unreachable: ${err.message}` });
     }

@@ -1,4 +1,5 @@
 import { env } from "../utils/env.js";
+import { safeReadJson } from "../utils/http.js";
 
 const TMDB_BASE_URL = "https://api.tmdb.org/3";
 const TMDB_IMAGE_BASE = "https://image.tmdb.org/t/p";
@@ -164,7 +165,16 @@ export async function tmdbFetch(endpoint: string, params: Record<string, string 
                 return null;
             }
 
-            return await res.json();
+            const parsed = await safeReadJson(res, "TMDB");
+            if (!parsed.ok) {
+                console.warn(`[TMDB] Non-JSON response for ${endpoint}: ${parsed.error}`);
+                if (attempt < maxRetries) {
+                    await new Promise(r => setTimeout(r, 600 * attempt));
+                    continue;
+                }
+                return null;
+            }
+            return parsed.data;
         } catch (err: any) {
             const isAbort = err.name === "AbortError";
             console.warn(`[TMDB] Attempt ${attempt} failed for ${endpoint}: ${isAbort ? "Timeout (8s)" : err.message}`);
@@ -1328,6 +1338,11 @@ export async function syncIndianOTTReleasesToDB(options: {
 
 // ─── CURATED TRENDING & POPULAR OTT MEDIA DISCOVERY ───
 
+export type ScraperAvailabilityFilterFn = (
+    items: IndianOTTReleaseItem[],
+    deepCheck?: boolean
+) => Promise<IndianOTTReleaseItem[]>;
+
 export interface CuratedOTTOptions {
     mode: "trending" | "popular";
     window?: "3m" | "12m" | "10y";
@@ -1336,10 +1351,32 @@ export interface CuratedOTTOptions {
     limit?: number; // up to 100
     page?: number;
     search?: string;
+    availabilityCheck?: ScraperAvailabilityFilterFn;
+    availabilityCacheKey?: string;
 }
 
 const curatedMediaCache = new Map<string, { data: IndianOTTReleaseItem[]; timestamp: number }>();
 const CACHE_TTL_MS = 30 * 60 * 1000; // 30 minutes
+
+interface ComprehensiveCatalogPool {
+    items: IndianOTTReleaseItem[];
+    itemKeys: Set<string>;
+    seenRawKeys: Set<string>;
+    nextTmdbPage: number;
+    maxMoviePages: number;
+    maxTvPages: number;
+    tmdbTotalResults: number;
+    timestamp: number;
+}
+
+const comprehensiveCatalogCache = new Map<string, ComprehensiveCatalogPool>();
+const comprehensiveCatalogInflight = new Map<string, Promise<ComprehensiveOTTResult>>();
+const COMPREHENSIVE_POOL_TTL_MS = 20 * 60 * 1000;
+
+export function clearComprehensiveCatalogCache() {
+    comprehensiveCatalogCache.clear();
+    curatedMediaCache.clear();
+}
 
 /**
  * Resolves a provider filter label (e.g. "netflix", "prime", "hotstar", "jio") into TMDB India provider IDs
@@ -1470,7 +1507,7 @@ export async function fetchCuratedOTTMedia(options: CuratedOTTOptions): Promise<
     const pageSize = 24;
     const search = (options.search || "").trim().toLowerCase();
 
-    const cacheKey = `${mode}_${window}_${type}_${industry}`;
+    const cacheKey = `${mode}_${window}_${type}_${industry}_${options.availabilityCacheKey || "all"}`;
     const now = Date.now();
 
     let allItems: IndianOTTReleaseItem[] = [];
@@ -1665,19 +1702,24 @@ export async function fetchCuratedOTTMedia(options: CuratedOTTOptions): Promise<
             combined.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
         }
 
-        // Deduplicate, enrich with verified OTT streaming providers & digital dates, and drop non-OTT titles
+        // Deduplicate, verify scraper availability if configured, and enrich OTT streaming providers
         const seenIds = new Set<string>();
         const uniqueCandidates: IndianOTTReleaseItem[] = [];
+        const candidateCap = options.availabilityCheck ? 220 : limit + 40;
         for (const item of combined) {
             const key = `${item.mediaType}_${item.tmdbId}`;
             if (!seenIds.has(key)) {
                 seenIds.add(key);
                 uniqueCandidates.push(item);
-                if (uniqueCandidates.length >= limit + 40) break;
+                if (uniqueCandidates.length >= candidateCap) break;
             }
         }
 
-        allItems = await filterAndEnrichVerifiedOTTItems(uniqueCandidates, "all", limit, returningMinDateMap);
+        const scraperMatchedCandidates = options.availabilityCheck
+            ? await options.availabilityCheck(uniqueCandidates, false)
+            : uniqueCandidates;
+
+        allItems = await filterAndEnrichVerifiedOTTItems(scraperMatchedCandidates, "all", limit, returningMinDateMap);
 
         curatedMediaCache.set(cacheKey, { data: allItems, timestamp: now });
     }
@@ -1713,6 +1755,8 @@ export interface ComprehensiveOTTOptions {
     provider?: string;
     sort?: string; // "date_desc" | "popularity_desc" | "rating_desc"
     search?: string;
+    availabilityCheck?: ScraperAvailabilityFilterFn;
+    availabilityCacheKey?: string;
 }
 
 export interface ComprehensiveOTTResult {
@@ -1722,9 +1766,23 @@ export interface ComprehensiveOTTResult {
     page: number;
 }
 
+function sortComprehensiveOTTList(list: IndianOTTReleaseItem[], sort: string) {
+    if (sort === "popularity_desc") {
+        list.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
+    } else if (sort === "rating_desc") {
+        list.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    } else {
+        list.sort((a, b) => {
+            const dateA = a.ottReleaseDate || a.releaseDate || "";
+            const dateB = b.ottReleaseDate || b.releaseDate || "";
+            return dateB.localeCompare(dateA);
+        });
+    }
+}
+
 /**
  * High-performance, comprehensive OTT media discovery across thousands of movies and TV shows
- * Supports deep pagination (up to 500 pages / 20,000+ streaming titles)
+ * Supports deep pagination (up to 500 pages / 20,000+ streaming titles) and optional scraper availability filtering.
  */
 export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOptions = {}): Promise<ComprehensiveOTTResult> {
     const page = Math.min(500, Math.max(1, options.page || 1));
@@ -1735,62 +1793,76 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
     const sort = (options.sort || "date_desc").toLowerCase();
     const search = (options.search || "").trim();
 
-    // 1. Live TMDB Multi-search strictly filtered to items released on OTT streaming services
+    // 1. Live TMDB Multi-search strictly filtered to items released on OTT streaming services + enabled scrapers
     if (search && search.length >= 2) {
-        try {
-            const searchData = await tmdbFetch("/search/multi", {
-                query: search,
-                page,
-                include_adult: false,
-            });
+        const searchData = await tmdbFetch("/search/multi", {
+            query: search,
+            page,
+            include_adult: false,
+        });
 
-            if (searchData && Array.isArray(searchData.results)) {
-                let filtered = searchData.results.filter((item: any) => {
-                    if (item.media_type !== "movie" && item.media_type !== "tv") return false;
-                    if (type === "movie" && item.media_type !== "movie") return false;
-                    if (type === "series" && item.media_type !== "tv") return false;
-                    return true;
-                });
-
-                const rawCandidates: IndianOTTReleaseItem[] = filtered.map((m: any) => {
-                    const isTv = m.media_type === "tv";
-                    const { industry: ind } = mapLanguageToIndustry(m.original_language);
-                    const releaseDate = isTv ? (m.first_air_date || "") : (m.release_date || "");
-                    const year = releaseDate ? releaseDate.slice(0, 4) : "";
-                    const title = isTv ? (m.name || m.original_name) : (m.title || m.original_title);
-
-                    return {
-                        tmdbId: m.id,
-                        mediaType: isTv ? "series" : "movie",
-                        title: title || "Untitled",
-                        originalTitle: isTv ? (m.original_name || m.name) : (m.original_title || m.title),
-                        originalLanguage: m.original_language || "en",
-                        industry: ind,
-                        releaseDate,
-                        ottReleaseDate: releaseDate,
-                        year,
-                        overview: m.overview || "",
-                        posterUrl: getTMDBImageUrl(m.poster_path, "w500"),
-                        backdropUrl: getTMDBImageUrl(m.backdrop_path, "original"),
-                        rating: m.vote_average || 0,
-                        voteCount: m.vote_count || 0,
-                        popularity: m.popularity || 0,
-                        providers: [],
-                    };
-                });
-
-                const verifiedResults = await filterAndEnrichVerifiedOTTItems(rawCandidates, provider, limit);
-
-                return {
-                    results: verifiedResults,
-                    totalResults: verifiedResults.length,
-                    totalPages: Math.min(500, searchData.total_pages || 1),
-                    page,
-                };
-            }
-        } catch (searchErr: any) {
-            console.warn(`[TMDB-SEARCH] Search error: ${searchErr?.message}`);
+        if (!searchData || !Array.isArray(searchData.results)) {
+            return { results: [], totalResults: 0, totalPages: 1, page };
         }
+
+        const filtered = searchData.results.filter((item: any) => {
+            if (item.media_type !== "movie" && item.media_type !== "tv") return false;
+            if (type === "movie" && item.media_type !== "movie") return false;
+            if (type === "series" && item.media_type !== "tv") return false;
+            if (industry && industry !== "all") {
+                const { industry: itemInd } = mapLanguageToIndustry(item.original_language);
+                const normItemInd = itemInd.toLowerCase();
+                if (industry === "k-drama" || industry === "kdrama") {
+                    if (item.original_language !== "ko") return false;
+                } else if (industry === "south") {
+                    if (!["te", "ta", "ml", "kn"].includes(item.original_language)) return false;
+                } else if (normItemInd !== industry) {
+                    return false;
+                }
+            }
+            return true;
+        });
+
+        const rawCandidates: IndianOTTReleaseItem[] = filtered.map((m: any) => {
+            const isTv = m.media_type === "tv";
+            const { industry: ind } = mapLanguageToIndustry(m.original_language);
+            const releaseDate = isTv ? (m.first_air_date || "") : (m.release_date || "");
+            const year = releaseDate ? releaseDate.slice(0, 4) : "";
+            const title = isTv ? (m.name || m.original_name) : (m.title || m.original_title);
+
+            return {
+                tmdbId: m.id,
+                mediaType: isTv ? "series" : "movie",
+                title: title || "Untitled",
+                originalTitle: isTv ? (m.original_name || m.name) : (m.original_title || m.title),
+                originalLanguage: m.original_language || "en",
+                industry: ind,
+                releaseDate,
+                ottReleaseDate: releaseDate,
+                year,
+                overview: m.overview || "",
+                posterUrl: getTMDBImageUrl(m.poster_path, "w500"),
+                backdropUrl: getTMDBImageUrl(m.backdrop_path, "original"),
+                rating: m.vote_average || 0,
+                voteCount: m.vote_count || 0,
+                popularity: m.popularity || 0,
+                providers: [],
+            };
+        });
+
+        const scraperMatched = options.availabilityCheck
+            ? await options.availabilityCheck(rawCandidates, true)
+            : rawCandidates;
+
+        const verifiedResults = await filterAndEnrichVerifiedOTTItems(scraperMatched, provider, limit);
+        const totalSearchPages = Math.min(500, searchData.total_pages || 1);
+
+        return {
+            results: verifiedResults,
+            totalResults: verifiedResults.length,
+            totalPages: verifiedResults.length === 0 && page >= totalSearchPages ? page : totalSearchPages,
+            page,
+        };
     }
 
     // 2. Discover Catalog (Strictly verified OTT releases only — never unfiltered theatrical releases)
@@ -1896,7 +1968,177 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
     const pastSeasonDate = new Date();
     pastSeasonDate.setDate(pastSeasonDate.getDate() - 90);
     const seasonFromDate = pastSeasonDate.toISOString().split("T")[0];
-    const shouldIncludeReturningSeasons = sort === "date_desc" && page <= 2 && type !== "movie";
+    const shouldIncludeReturningSeasons = sort === "date_desc" && type !== "movie";
+
+    // Scraper-verified catalog pool scan (incremental pagination + in-flight deduplication + TTL cache)
+    if (options.availabilityCheck) {
+        const availabilityCheck = options.availabilityCheck;
+        const poolKey = `${type}:${industry}:${provider}:${sort}:${options.availabilityCacheKey || "default"}`;
+        const inflightKey = `${poolKey}:p${page}:l${limit}`;
+
+        const existingInflight = comprehensiveCatalogInflight.get(inflightKey);
+        if (existingInflight) {
+            return await existingInflight;
+        }
+
+        const runScan = async (): Promise<ComprehensiveOTTResult> => {
+            const now = Date.now();
+            if (comprehensiveCatalogCache.size > 40) {
+                for (const [k, v] of comprehensiveCatalogCache) {
+                    if (now - v.timestamp >= COMPREHENSIVE_POOL_TTL_MS) {
+                        comprehensiveCatalogCache.delete(k);
+                    }
+                }
+            }
+
+            let pool = comprehensiveCatalogCache.get(poolKey);
+            if (!pool || now - pool.timestamp >= COMPREHENSIVE_POOL_TTL_MS) {
+                pool = {
+                    items: [],
+                    itemKeys: new Set<string>(),
+                    seenRawKeys: new Set<string>(),
+                    nextTmdbPage: 1,
+                    maxMoviePages: type === "series" ? 0 : 500,
+                    maxTvPages: type === "movie" ? 0 : 500,
+                    tmdbTotalResults: 0,
+                    timestamp: now,
+                };
+                comprehensiveCatalogCache.set(poolKey, pool);
+            }
+
+            const targetCount = page * limit;
+            let batchesScanned = 0;
+            const maxBatchesPerRequest = 4;
+
+            while (
+                pool.items.length < targetCount &&
+                batchesScanned < maxBatchesPerRequest &&
+                pool.nextTmdbPage <= Math.max(pool.maxMoviePages, pool.maxTvPages)
+            ) {
+                const p1 = pool.nextTmdbPage;
+                const p2 = p1 + 1 <= Math.max(pool.maxMoviePages, pool.maxTvPages) ? p1 + 1 : null;
+                const pageNums = p2 ? [p1, p2] : [p1];
+                pool.nextTmdbPage += pageNums.length;
+                batchesScanned++;
+
+                const movieRequests = type !== "series"
+                    ? pageNums
+                        .filter(p => p <= pool!.maxMoviePages)
+                        .map(p => tmdbFetch("/discover/movie", { ...movieParams, page: p }))
+                    : [];
+                const tvRequests = type !== "movie"
+                    ? pageNums
+                        .filter(p => p <= pool!.maxTvPages)
+                        .map(p => tmdbFetch("/discover/tv", { ...tvParams, page: p }))
+                    : [];
+                const returningRequest = shouldIncludeReturningSeasons && p1 === 1
+                    ? discoverReturningOTTSeriesRaw({
+                        fromDate: seasonFromDate,
+                        toDate: today,
+                        targetLanguages,
+                        ottProviders,
+                        page: 1,
+                    })
+                    : Promise.resolve([]);
+
+                const [moviePagesData, tvPagesData, returningRaw] = await Promise.all([
+                    Promise.all(movieRequests),
+                    Promise.all(tvRequests),
+                    returningRequest,
+                ]);
+
+                let movieTotal = 0;
+                let tvTotal = 0;
+                const rawMovies: any[] = [];
+                for (const md of moviePagesData) {
+                    if (md) {
+                        pool.maxMoviePages = Math.min(500, md.total_pages || pool.maxMoviePages);
+                        movieTotal = Math.max(movieTotal, md.total_results || 0);
+                        if (Array.isArray(md.results)) rawMovies.push(...md.results);
+                    }
+                }
+
+                const rawTv: any[] = [];
+                for (const td of tvPagesData) {
+                    if (td) {
+                        pool.maxTvPages = Math.min(500, td.total_pages || pool.maxTvPages);
+                        tvTotal = Math.max(tvTotal, td.total_results || 0);
+                        if (Array.isArray(td.results)) rawTv.push(...td.results);
+                    }
+                }
+                if (movieTotal + tvTotal > 0) {
+                    pool.tmdbTotalResults = movieTotal + tvTotal;
+                }
+
+                const firstAirIds = new Set(rawTv.map((s: any) => s?.id).filter(Boolean));
+                const returningMinDateMap = new Map<number, string>();
+                for (const s of (returningRaw || []).slice(0, 20)) {
+                    if (s?.id && !firstAirIds.has(s.id)) {
+                        firstAirIds.add(s.id);
+                        returningMinDateMap.set(s.id, seasonFromDate);
+                        rawTv.push(s);
+                    }
+                }
+
+                const rawBatch: IndianOTTReleaseItem[] = [];
+                for (const cand of [...rawMovies.map(mapMovie), ...rawTv.map(mapTV)]) {
+                    const key = `${cand.mediaType}:${cand.tmdbId}`;
+                    if (!pool.seenRawKeys.has(key)) {
+                        pool.seenRawKeys.add(key);
+                        rawBatch.push(cand);
+                    }
+                }
+
+                if (rawBatch.length === 0) {
+                    break;
+                }
+
+                // Filter raw candidates against configured scrapers BEFORE per-item TMDB provider calls
+                const scraperMatched = await availabilityCheck(rawBatch, false);
+                if (scraperMatched.length === 0) {
+                    continue;
+                }
+
+                const verifiedBatch = await filterAndEnrichVerifiedOTTItems(
+                    scraperMatched,
+                    provider,
+                    undefined,
+                    returningMinDateMap
+                );
+                sortComprehensiveOTTList(verifiedBatch, sort);
+
+                for (const item of verifiedBatch) {
+                    const key = `${item.mediaType}:${item.tmdbId}`;
+                    if (!pool.itemKeys.has(key)) {
+                        pool.itemKeys.add(key);
+                        pool.items.push(item);
+                    }
+                }
+            }
+
+            pool.timestamp = Date.now();
+            const offset = (page - 1) * limit;
+            const pageItems = pool.items.slice(offset, offset + limit);
+            const exhausted = pool.nextTmdbPage > Math.max(pool.maxMoviePages, pool.maxTvPages);
+            const knownTotalPages = Math.max(1, Math.ceil(pool.items.length / limit));
+            const totalPages = exhausted
+                ? Math.max(pageItems.length > 0 ? page : 1, knownTotalPages)
+                : Math.max(page + 1, knownTotalPages + 1);
+
+            return {
+                results: pageItems,
+                totalResults: exhausted ? pool.items.length : Math.max(pool.items.length, page * limit),
+                totalPages,
+                page,
+            };
+        };
+
+        const scanPromise = runScan().finally(() => {
+            comprehensiveCatalogInflight.delete(inflightKey);
+        });
+        comprehensiveCatalogInflight.set(inflightKey, scanPromise);
+        return await scanPromise;
+    }
 
     if (type === "movie") {
         const movieData = await tmdbFetch("/discover/movie", movieParams);
@@ -1914,7 +2156,7 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
     } else if (type === "series") {
         const [tvData, returningRaw] = await Promise.all([
             tmdbFetch("/discover/tv", tvParams),
-            shouldIncludeReturningSeasons
+            shouldIncludeReturningSeasons && page <= 2
                 ? discoverReturningOTTSeriesRaw({
                     fromDate: seasonFromDate,
                     toDate: today,
@@ -1938,13 +2180,7 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
 
         const rawSeries = mergedTv.map(mapTV);
         const results = await filterAndEnrichVerifiedOTTItems(rawSeries, provider, undefined, returningMinDateMap);
-        if (sort === "date_desc") {
-            results.sort((a, b) => (b.ottReleaseDate || b.releaseDate || "").localeCompare(a.ottReleaseDate || a.releaseDate || ""));
-        } else if (sort === "popularity_desc") {
-            results.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
-        } else if (sort === "rating_desc") {
-            results.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-        }
+        sortComprehensiveOTTList(results, sort);
         return {
             results: results.slice(0, limit),
             totalResults: tvData?.total_results || results.length,
@@ -1956,7 +2192,7 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
         const [movieData, tvData, returningRaw] = await Promise.all([
             tmdbFetch("/discover/movie", movieParams),
             tmdbFetch("/discover/tv", tvParams),
-            shouldIncludeReturningSeasons
+            shouldIncludeReturningSeasons && page <= 2
                 ? discoverReturningOTTSeriesRaw({
                     fromDate: seasonFromDate,
                     toDate: today,
@@ -1984,18 +2220,7 @@ export async function discoverComprehensiveOTTMedia(options: ComprehensiveOTTOpt
         ];
 
         const verified = await filterAndEnrichVerifiedOTTItems(rawCombined, provider, undefined, returningMinDateMap);
-
-        if (sort === "popularity_desc") {
-            verified.sort((a, b) => (b.popularity || 0) - (a.popularity || 0));
-        } else if (sort === "rating_desc") {
-            verified.sort((a, b) => (b.rating || 0) - (a.rating || 0));
-        } else {
-            verified.sort((a, b) => {
-                const dateA = a.ottReleaseDate || a.releaseDate || "";
-                const dateB = b.ottReleaseDate || b.releaseDate || "";
-                return dateB.localeCompare(dateA);
-            });
-        }
+        sortComprehensiveOTTList(verified, sort);
 
         const totalResults = (movieData?.total_results || 0) + (tvData?.total_results || 0);
         const totalPages = Math.min(500, Math.max(movieData?.total_pages || 1, tvData?.total_pages || 1));

@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+import unicodedata
 import urllib.parse
 from typing import Any, Dict, List, Optional, Set, Tuple
 from bs4 import BeautifulSoup
@@ -29,6 +30,23 @@ HOST_ENDPOINTS = [
 # In-memory caches
 _cached_active_domain: Optional[str] = None
 _cached_modlist_mirrors: Optional[Dict[str, str]] = None
+_availability_cache: Dict[str, Tuple[float, Dict[str, Any]]] = {}
+_recent_feed_cache: Dict[str, Tuple[float, List[Dict[str, str]]]] = {}
+
+AVAILABILITY_FOUND_TTL = 1800.0
+AVAILABILITY_MISS_TTL = 600.0
+RECENT_FEED_TTL = 900.0
+
+
+def _safe_response_json(res: Any, default: Any = None) -> Any:
+    try:
+        text = (res.text or "").lstrip("\ufeff").strip()
+        if not text:
+            return default
+        return json.loads(text)
+    except Exception:
+        return default
+
 
 def _rot13(s: str) -> str:
     return codecs.decode(s, "rot_13")
@@ -127,8 +145,8 @@ class CloudflareScraper:
                 try:
                     res = await session.get(host_url, headers=headers, timeout=10)
                     if res.status_code == 200:
-                        data = res.json()
-                        if "c" in data:
+                        data = _safe_response_json(res, {})
+                        if isinstance(data, dict) and "c" in data:
                             raw_target = base64.b64decode(data["c"]).decode("utf-8")
                             parsed = urllib.parse.urlsplit(raw_target)
                             active_domain = f"{parsed.scheme}://{parsed.netloc}"
@@ -269,8 +287,9 @@ class CloudflareScraper:
                 )
                 res = await session.get(pingora_url, headers=headers, timeout=DEFAULT_TIMEOUT)
                 if res.status_code == 200:
-                    data = res.json()
-                    all_hits.extend(data.get("hits", []))
+                    data = _safe_response_json(res, {})
+                    if isinstance(data, dict):
+                        all_hits.extend(data.get("hits", []))
             except Exception as e:
                 print(f"[HDHUB4U PINGORA SEARCH WARNING]: {e}")
 
@@ -284,7 +303,9 @@ class CloudflareScraper:
                     )
                     res = await session.get(search_url, headers=headers, timeout=DEFAULT_TIMEOUT)
                     if res.status_code == 200:
-                        all_hits.extend(res.json().get("hits", []))
+                        fallback_data = _safe_response_json(res, {})
+                        if isinstance(fallback_data, dict):
+                            all_hits.extend(fallback_data.get("hits", []))
                 except Exception as e:
                     print(f"[HDHUB4U WORKERS SEARCH WARNING]: {e}")
 
@@ -498,12 +519,15 @@ class CloudflareScraper:
             return []
 
         enabled_types = set()
+        vega_domain = VEGAMOVIES_BASE_DOMAIN
         if sources:
             for s in sources:
                 if s.get("enabled", True):
                     stype = s.get("type", "").lower()
                     if stype in ["hdhub4u", "modlist", "vegamovies"]:
                         enabled_types.add(stype)
+                        if stype == "vegamovies" and (s.get("base_url") or s.get("baseUrl")):
+                            vega_domain = str(s.get("base_url") or s.get("baseUrl")).strip().rstrip("/")
         else:
             enabled_types = {"hdhub4u", "modlist", "vegamovies"}
 
@@ -533,7 +557,12 @@ class CloudflareScraper:
             if "modlist" in enabled_types:
                 tasks.append(cls.search_modlist(q_term, impersonate=impersonate))
             if "vegamovies" in enabled_types:
-                tasks.append(cls.search_vegamovies(q_term, impersonate=impersonate))
+                async def search_vega_with_fallback(term: str):
+                    res = await cls.search_vegamovies(term, domain=vega_domain, impersonate=impersonate)
+                    if not res and vega_domain.rstrip("/") != VEGAMOVIES_BASE_DOMAIN.rstrip("/"):
+                        res = await cls.search_vegamovies(term, domain=VEGAMOVIES_BASE_DOMAIN, impersonate=impersonate)
+                    return res
+                tasks.append(search_vega_with_fallback(q_term))
 
             batch_results = await asyncio.gather(*tasks, return_exceptions=True)
             batch_items = []
@@ -1880,6 +1909,381 @@ class CloudflareScraper:
                     "latency_ms": elapsed_ms,
                     "message": str(e)
                 }
+
+    @staticmethod
+    def _clean_zero_width(text: str) -> str:
+        return re.sub(r"[\u200b\u200c\u200d\ufeff]", "", text or "")
+
+    @classmethod
+    def _normalize_tokens(cls, raw: str) -> List[str]:
+        s = cls._clean_zero_width(raw or "").lower()
+        s = unicodedata.normalize("NFKD", s)
+        s = "".join(ch for ch in s if not unicodedata.combining(ch))
+        s = re.sub(r"['’`]s\b", "s", s)
+        s = re.sub(r"['’`]", "", s)
+        s = re.sub(r"[&+]", " and ", s)
+        s = re.sub(r"[^a-z0-9]+", " ", s).strip()
+        return [tok for tok in s.split() if tok]
+
+    @classmethod
+    def _strip_release_metadata(cls, post_title: str) -> Tuple[str, Optional[int], bool]:
+        """Extracts core media title, release year, and series flag from a noisy scraper release title."""
+        text = cls._clean_zero_width(post_title or "").strip()
+        text = re.sub(r"^download\s+", "", text, flags=re.I)
+
+        is_series_post = bool(
+            re.search(
+                r"\b(?:season\s*\d+|s\d{1,2}\s*[ ._-]?\s*e\d{1,3}|s\d{1,2}\b|all\s+episodes|complete\s+season|web[\s-]*series)\b",
+                text,
+                flags=re.I,
+            )
+        )
+
+        # Extract 4-digit release year before resolution strings (1900-2099)
+        cand_year: Optional[int] = None
+        year_matches = re.findall(r"(?<!\d)(19\d{2}|20\d{2})(?!\d)", text)
+        for ym in year_matches:
+            val = int(ym)
+            if 1940 <= val <= 2035 and val not in (1080, 2160):
+                cand_year = val
+                break
+
+        # Trim everything from year/season/resolution/codec/language markers onward
+        core = re.split(
+            r"(?i)(?:\(\s*(?:19\d{2}|20\d{2})\s*\)|\(\s*season\s*\d+|\bseason\s*\d+\b|\bs\d{1,2}(?:e\d{1,3})?\b|\b(?:2160p|4k|1080p|720p|480p|360p|ds4k|web[- ]?dl|webrip|hdrip|bluray|brrip|dvdrip|hq[- ]?hdtc|hdtc|hdts|camrip|predvd|hevc|x264|x265|uncensored|extended|full\s*movie|hindi|english|dual\s*audio|multi\s*audio)\b|\[|\{)",
+            text,
+            maxsplit=1,
+        )[0].strip()
+
+        # Also remove trailing bare 4-digit year from core (e.g. "Afsar 2018")
+        if cand_year:
+            core = re.sub(rf"\b{cand_year}\b\s*$", "", core).strip()
+        core = core.strip(" -:|–—/")
+
+        return (core or text), cand_year, is_series_post
+
+    @classmethod
+    def _does_post_match_media(cls, post_title: str, item: Dict[str, Any]) -> bool:
+        if not post_title:
+            return False
+
+        media_type = (item.get("mediaType") or "movie").lower()
+        core_post, cand_year, is_series_post = cls._strip_release_metadata(post_title)
+
+        # Movies must never falsely match series season packs
+        if media_type == "movie" and is_series_post:
+            return False
+
+        # Year sanity validation
+        target_year: Optional[int] = None
+        ott_year: Optional[int] = None
+        try:
+            y_str = str(item.get("year") or "").strip()[:4]
+            if y_str.isdigit():
+                target_year = int(y_str)
+        except Exception:
+            pass
+        try:
+            oy_str = str(item.get("ottYear") or "").strip()[:4]
+            if oy_str.isdigit():
+                ott_year = int(oy_str)
+        except Exception:
+            pass
+
+        if cand_year is not None:
+            if media_type == "series":
+                min_yr = (target_year - 1) if target_year else 1980
+                max_yr = max(target_year or 0, ott_year or 0, 2027) + 1
+                if cand_year < min_yr or cand_year > max_yr:
+                    return False
+                # If a year-only post like "The Family Man (2000)" doesn't look like a series, reject returning older shows mismatching
+                if not is_series_post and target_year and abs(cand_year - target_year) > 1 and (not ott_year or abs(cand_year - ott_year) > 1):
+                    return False
+            else:
+                year_ok = False
+                if target_year and abs(cand_year - target_year) <= 1:
+                    year_ok = True
+                if ott_year and abs(cand_year - ott_year) <= 1:
+                    year_ok = True
+                if (target_year or ott_year) and not year_ok:
+                    return False
+
+        cand_tokens = cls._normalize_tokens(core_post)
+        full_post_tokens = cls._normalize_tokens(post_title)
+        if not cand_tokens:
+            return False
+        cand_token_set = set(cand_tokens)
+        full_token_set = set(full_post_tokens)
+
+        candidate_titles = [item.get("title") or ""]
+        if item.get("originalTitle") and item.get("originalTitle") != item.get("title"):
+            candidate_titles.append(item.get("originalTitle") or "")
+
+        stop_articles = {"a", "an", "the"}
+
+        for raw_target in candidate_titles:
+            t_tokens = cls._normalize_tokens(raw_target)
+            if not t_tokens:
+                continue
+
+            # All non-trivial target tokens must exist inside candidate title (prevents partial matches like 'Gift' -> 'Fraggle Rock: A Holiday Gift')
+            req_tokens = [tok for tok in t_tokens if tok not in stop_articles]
+            if not req_tokens:
+                req_tokens = t_tokens
+
+            # Match exact cleaned sequence OR token inclusion + high token coverage
+            if cand_tokens == t_tokens:
+                return True
+
+            if all(tok in cand_token_set for tok in req_tokens):
+                coverage = len(t_tokens) / max(1, len(cand_tokens))
+                # High coverage avoids matching spin-offs/completely different movies that happen to contain a 1-word title
+                min_coverage = 0.72 if len(req_tokens) <= 2 else 0.65
+                if coverage >= min_coverage:
+                    return True
+
+            # Handle cases where scraper placed subtitle right before resolution marker and got trimmed vs full title
+            if len(req_tokens) >= 3 and all(tok in full_token_set for tok in req_tokens):
+                # Require prefix alignment in cand_tokens for safety
+                if len(cand_tokens) >= len(req_tokens) and cand_tokens[:len(req_tokens)] == req_tokens:
+                    return True
+
+        return False
+
+    @classmethod
+    async def _get_modlist_recent_feed(cls, impersonate: str = DEFAULT_IMPERSONATE) -> List[Dict[str, str]]:
+        cached = _recent_feed_cache.get("modlist")
+        now = time.time()
+        if cached and now - cached[0] < RECENT_FEED_TTL:
+            return cached[1]
+
+        mirrors = await cls.get_modlist_mirrors(impersonate=impersonate)
+        headers = cls._get_browser_headers()
+        entries: List[Dict[str, str]] = []
+        seen: Set[str] = set()
+
+        async def scrape_recent(name: str, domain: str):
+            found: List[Dict[str, str]] = []
+            async with AsyncSession(impersonate=impersonate, verify=False) as session:
+                for page_num in (1, 2):
+                    try:
+                        url = domain.rstrip("/") + ("/" if page_num == 1 else f"/page/{page_num}/")
+                        res = await session.get(url, headers=headers, timeout=8)
+                        if res.status_code != 200:
+                            continue
+                        soup = BeautifulSoup(res.text, "html.parser")
+                        for c in soup.select("article, .post-item, .latest-post, div.blog-post, .entry-title a"):
+                            a = c if c.name == "a" else c.find("a")
+                            if not a:
+                                continue
+                            href = a.get("href", "")
+                            if not href or any(k in href.lower() for k in ["/category/", "/tag/", "/author/", "/page/", "#", "/genre/"]):
+                                continue
+                            title = a.get("title") or a.get_text(strip=True) or ""
+                            if len(title) >= 5:
+                                found.append({"title": title, "url": href, "source": name})
+                    except Exception:
+                        continue
+            return found
+
+        batches = await asyncio.gather(
+            scrape_recent("UHDMovies", mirrors.get("uhdmovies", "https://uhdmovies.my")),
+            scrape_recent("MoviesMod", mirrors.get("moviesmod", "https://moviesmod.ai.in")),
+            scrape_recent("MoviesLeech", mirrors.get("moviesleech", "https://moviesleech.club")),
+            return_exceptions=True,
+        )
+        for batch in batches:
+            if isinstance(batch, list):
+                for entry in batch:
+                    u = entry.get("url") or ""
+                    if u and u not in seen:
+                        seen.add(u)
+                        entries.append(entry)
+
+        _recent_feed_cache["modlist"] = (now, entries)
+        return entries
+
+    @classmethod
+    async def check_batch_availability(
+        cls,
+        items: List[Dict[str, Any]],
+        sources: Optional[List[Dict[str, Any]]] = None,
+        deep_check: bool = False,
+        impersonate: str = DEFAULT_IMPERSONATE,
+    ) -> Dict[str, Dict[str, Any]]:
+        """
+        High-speed batched availability verifier across enabled scrapers.
+        Uses Pingora Typesense /multi_search for HDHub4u, recent feed cache + bounded search for Modlist/Vegamovies.
+        """
+        if not items:
+            return {}
+
+        enabled_types: Set[str] = set()
+        vega_domain = VEGAMOVIES_BASE_DOMAIN
+        if sources:
+            for s in sources:
+                if s.get("enabled", True):
+                    stype = str(s.get("type", "")).lower()
+                    if stype in ("hdhub4u", "modlist", "vegamovies"):
+                        enabled_types.add(stype)
+                        if stype == "vegamovies" and (s.get("base_url") or s.get("baseUrl")):
+                            vega_domain = str(s.get("base_url") or s.get("baseUrl")).strip().rstrip("/")
+        else:
+            enabled_types = {"hdhub4u", "modlist", "vegamovies"}
+
+        sources_sig = ",".join(sorted(enabled_types)) + (f"|{vega_domain}" if "vegamovies" in enabled_types else "")
+        now = time.time()
+        results: Dict[str, Dict[str, Any]] = {}
+        uncached: List[Dict[str, Any]] = []
+
+        for item in items:
+            key = str(item.get("key") or f"{item.get('mediaType', 'movie')}:{item.get('title', '')}:{item.get('year', '')}")
+            norm_cache_key = f"{sources_sig}|{(item.get('mediaType') or 'movie').lower()}|{re.sub(r'[^a-z0-9]', '', (item.get('title') or '').lower())}|{item.get('year') or ''}|{item.get('ottYear') or ''}"
+            cached = _availability_cache.get(norm_cache_key)
+            if cached:
+                ttl = AVAILABILITY_FOUND_TTL if cached[1].get("available") else AVAILABILITY_MISS_TTL
+                if now - cached[0] < ttl:
+                    results[key] = cached[1]
+                    continue
+            uncached.append({**item, "_reqKey": key, "_cacheKey": norm_cache_key})
+
+        if not uncached:
+            return results
+
+        if not enabled_types:
+            for item in uncached:
+                res_obj = {"available": False, "matchedSources": []}
+                results[item["_reqKey"]] = res_obj
+                _availability_cache[item["_cacheKey"]] = (now, res_obj)
+            return results
+
+        matched_map: Dict[str, Dict[str, Any]] = {}
+
+        # Step 1: HDHub4u Pingora Typesense /multi_search batch query (checks up to 40 items per POST in ~0.3-0.8s)
+        if "hdhub4u" in enabled_types:
+            try:
+                base_domain = await cls.get_active_domain(impersonate=impersonate)
+                pingora_headers = {
+                    "Accept": "*/*",
+                    "Content-Type": "application/json",
+                    "Origin": base_domain,
+                    "Referer": f"{base_domain}/",
+                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+                }
+                async with AsyncSession(impersonate=impersonate, verify=False) as session:
+                    chunk_size = 35
+                    for idx in range(0, len(uncached), chunk_size):
+                        chunk = uncached[idx:idx + chunk_size]
+                        searches_payload = []
+                        for it in chunk:
+                            clean_q = re.sub(r"[#&$]+", " ", str(it.get("title") or "")).strip()
+                            if not clean_q:
+                                clean_q = str(it.get("originalTitle") or "movie").strip()
+                            searches_payload.append({
+                                "collection": "post",
+                                "q": clean_q,
+                                "query_by": "post_title",
+                                "per_page": 8,
+                                "highlight_fields": "none",
+                                "include_fields": "post_title,permalink,url,post_name,category,post_date,imdb_id",
+                            })
+                        try:
+                            r = await session.post(
+                                "https://search.pingora.fyi/multi_search",
+                                json={"searches": searches_payload},
+                                headers=pingora_headers,
+                                timeout=10,
+                            )
+                            if r.status_code == 200:
+                                parsed = _safe_response_json(r, {})
+                                batch_res = parsed.get("results", []) if isinstance(parsed, dict) else []
+                                for it, qres in zip(chunk, batch_res):
+                                    hits = qres.get("hits", []) if isinstance(qres, dict) else []
+                                    for h in hits:
+                                        doc = h.get("document", {})
+                                        post_title = doc.get("post_title") or doc.get("name") or ""
+                                        if cls._does_post_match_media(post_title, it):
+                                            matched_map[it["_reqKey"]] = {
+                                                "available": True,
+                                                "matchedSources": ["HDHub4u"],
+                                                "sampleTitle": post_title,
+                                            }
+                                            break
+                        except Exception as e:
+                            print(f"[AVAILABILITY PINGORA BATCH WARN]: {e}")
+            except Exception as e:
+                print(f"[AVAILABILITY HDHUB4U WARN]: {e}")
+
+        # Step 2: Check Modlist recent homepage index in 0ms for remaining unresolved items
+        remaining = [it for it in uncached if it["_reqKey"] not in matched_map]
+        if remaining and "modlist" in enabled_types:
+            try:
+                mod_feed = await cls._get_modlist_recent_feed(impersonate=impersonate)
+                if mod_feed:
+                    for it in remaining:
+                        for post in mod_feed:
+                            if cls._does_post_match_media(post.get("title", ""), it):
+                                matched_map[it["_reqKey"]] = {
+                                    "available": True,
+                                    "matchedSources": [post.get("source") or "Modlist"],
+                                    "sampleTitle": post.get("title", ""),
+                                }
+                                break
+            except Exception as e:
+                print(f"[AVAILABILITY MODLIST FEED WARN]: {e}")
+
+        # Step 3: Deep HTML search ONLY when requested (e.g. search mode or when HDHub4u is disabled)
+        remaining = [it for it in uncached if it["_reqKey"] not in matched_map]
+        if remaining and (deep_check or "hdhub4u" not in enabled_types) and ("modlist" in enabled_types or "vegamovies" in enabled_types):
+            sem = asyncio.Semaphore(4)
+            target_subset = remaining[:15]
+
+            async def check_one_html(it: Dict[str, Any]):
+                q = str(it.get("title") or "").strip()
+                if not q:
+                    return
+                async with sem:
+                    tasks = []
+                    if "modlist" in enabled_types:
+                        tasks.append(cls.search_modlist(q, impersonate=impersonate))
+                    if "vegamovies" in enabled_types:
+                        async def _vega():
+                            r = await cls.search_vegamovies(q, domain=vega_domain, impersonate=impersonate)
+                            if not r and vega_domain.rstrip("/") != VEGAMOVIES_BASE_DOMAIN.rstrip("/"):
+                                r = await cls.search_vegamovies(q, domain=VEGAMOVIES_BASE_DOMAIN, impersonate=impersonate)
+                            return r
+                        tasks.append(_vega())
+                    try:
+                        res_lists = await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=7.0)
+                        for rlist in res_lists:
+                            if isinstance(rlist, list):
+                                for hit in rlist:
+                                    post_title = hit.get("title") or hit.get("name") or ""
+                                    if cls._does_post_match_media(post_title, it):
+                                        matched_map[it["_reqKey"]] = {
+                                            "available": True,
+                                            "matchedSources": [hit.get("source") or "Scraper"],
+                                            "sampleTitle": post_title,
+                                        }
+                                        return
+                    except Exception:
+                        pass
+
+            await asyncio.gather(*[check_one_html(it) for it in target_subset], return_exceptions=True)
+
+        # Finalize cache (cap at 5000 entries cleanly)
+        if len(_availability_cache) > 5000:
+            oldest_keys = sorted(_availability_cache.keys(), key=lambda k: _availability_cache[k][0])[:1000]
+            for ok in oldest_keys:
+                _availability_cache.pop(ok, None)
+
+        cache_time = time.time()
+        for it in uncached:
+            res_obj = matched_map.get(it["_reqKey"]) or {"available": False, "matchedSources": []}
+            results[it["_reqKey"]] = res_obj
+            _availability_cache[it["_cacheKey"]] = (cache_time, res_obj)
+
+        return results
 
     # Legacy method aliases for backward compatibility
     get_movie_page_details = get_movie_details

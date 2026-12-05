@@ -1,5 +1,6 @@
 import { cleanMediaTitle } from "../tmdb/client.js";
 import { env } from "../utils/env.js";
+import { safeReadJson } from "../utils/http.js";
 
 const JELLYFIN_URL = (env.JELLYFIN_URL || process.env.JELLYFIN_URL || "").trim().replace(/\/+$/, "");
 const JELLYFIN_TOKEN = (env.JELLYFIN_TOKEN || process.env.JELLYFIN_TOKEN || "").trim();
@@ -95,7 +96,20 @@ async function jellyfinFetch(path: string, params?: Record<string, string>): Pro
             return null;
         }
 
-        const data = await res.json();
+        const parsed = await safeReadJson(res, "Jellyfin");
+        if (!parsed.ok) {
+            console.warn(`[JELLYFIN] Non-JSON response on ${path}: ${parsed.error}`);
+            lastJellyfinDiag = {
+                configured: true,
+                connected: false,
+                statusCode: res.status,
+                error: parsed.error || "Jellyfin returned an unexpected non-JSON response",
+                url: JELLYFIN_URL,
+                checkedAt: Date.now(),
+            };
+            return null;
+        }
+        const data = parsed.data;
         lastJellyfinDiag = {
             configured: true,
             connected: true,

@@ -5,6 +5,7 @@ import https from "node:https";
 import { resolve, join, extname, basename, dirname, sep } from "node:path";
 import { pipeline } from "node:stream/promises";
 import { getHarness } from "../../../command/harness.js";
+import { safeReadJson } from "../../common/utils/http.js";
 import { normalizeDirectStreamUrl, type DownloadServer, DL_API_BASE_URL } from "./api-client.js";
 
 // Force IPv4 keep-alive agents to avoid Docker/Node undici IPv6 dial stalls
@@ -30,7 +31,8 @@ async function resolveIntermediateLink(url: string): Promise<DownloadServer[]> {
             signal: AbortSignal.timeout(20000)
         });
         if (res.ok) {
-            const data: any = await res.json();
+            const parsed = await safeReadJson<any>(res, "Scraper resolve");
+            const data: any = parsed.ok ? parsed.data : {};
             const rawServers: DownloadServer[] = data.final_downloads || [];
             if (rawServers.length > 0) {
                 console.log(`[DOWNLOAD-STREAM] Successfully resolved ${rawServers.length} direct CDN servers for intermediate URL`);

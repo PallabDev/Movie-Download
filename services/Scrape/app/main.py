@@ -1,9 +1,11 @@
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from fastapi import FastAPI, HTTPException, Query, Request, Body
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.scraper import CloudflareScraper, DEFAULT_BASE_DOMAIN
 
@@ -22,6 +24,30 @@ TEMPLATES_DIR.mkdir(parents=True, exist_ok=True)
 
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+
+@app.exception_handler(StarletteHTTPException)
+async def http_exception_handler(request: Request, exc: StarletteHTTPException):
+    return JSONResponse(
+        status_code=exc.status_code,
+        content={"success": False, "detail": str(exc.detail), "error": str(exc.detail)},
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_exception_handler(request: Request, exc: RequestValidationError):
+    return JSONResponse(
+        status_code=422,
+        content={"success": False, "detail": "Invalid request payload", "error": "Invalid request payload"},
+    )
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception):
+    return JSONResponse(
+        status_code=500,
+        content={"success": False, "detail": str(exc) or "Internal scraper error", "error": str(exc) or "Internal scraper error"},
+    )
 
 
 @app.get("/", response_class=HTMLResponse)
@@ -107,6 +133,32 @@ async def api_multi_search(
         return JSONResponse(content=items)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Multi-source search failed: {str(exc)}")
+
+
+@app.post("/api/scrape/check-availability")
+async def api_check_availability(
+    body: Dict[str, Any] = Body(...),
+    impersonate: str = Query("chrome124", description="Browser TLS profile"),
+):
+    """
+    Batch verifies whether a list of TMDB media items is available on enabled scrapers.
+    """
+    items = body.get("items") or []
+    sources = body.get("sources")
+    deep_check = bool(body.get("deepCheck", False))
+    if not isinstance(items, list):
+        raise HTTPException(status_code=400, detail="items must be a list")
+
+    try:
+        availability = await CloudflareScraper.check_batch_availability(
+            items=items,
+            sources=sources,
+            deep_check=deep_check,
+            impersonate=impersonate,
+        )
+        return JSONResponse(content={"success": True, "results": availability})
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Availability check failed: {str(exc)}")
 
 
 @app.get("/details")

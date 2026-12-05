@@ -1,4 +1,5 @@
 import { getHarness } from "../../../command/harness.js";
+import { safeReadJson } from "../../common/utils/http.js";
 import {
     lookupMedia,
     getSeriesSeasonsAndEpisodes,
@@ -98,7 +99,8 @@ export async function webSearch(query: string): Promise<WebSearchResult[]> {
                 );
 
                 if (wikiResp.ok) {
-                    const data = await wikiResp.json() as any;
+                    const parsed = await safeReadJson<any>(wikiResp, "Wikipedia summary");
+                    const data = parsed.ok ? parsed.data : {};
                     if (data.title && data.extract) {
                         results.push({
                             title: data.title,
@@ -119,7 +121,8 @@ export async function webSearch(query: string): Promise<WebSearchResult[]> {
                 );
 
                 if (searchResp.ok) {
-                    const data = await searchResp.json() as any;
+                    const parsed = await safeReadJson<any>(searchResp, "Wikipedia search");
+                    const data = parsed.ok ? parsed.data : {};
                     const searchResults = data?.query?.search || [];
                     for (const r of searchResults) {
                         if (!results.find(x => x.title === r.title)) {
