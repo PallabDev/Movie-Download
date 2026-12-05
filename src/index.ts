@@ -118,6 +118,7 @@ try {
     await db.execute(sql`
         ALTER TABLE downloads ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW() NOT NULL;
         ALTER TABLE downloads ADD COLUMN IF NOT EXISTS flick_request_id VARCHAR(100);
+        ALTER TABLE downloads ADD COLUMN IF NOT EXISTS job_meta JSONB;
         ALTER TABLE requested_media ADD COLUMN IF NOT EXISTS updated_at TIMESTAMP DEFAULT NOW() NOT NULL;
         ALTER TABLE requested_media ADD COLUMN IF NOT EXISTS flick_request_id VARCHAR(100);
         ALTER TABLE requested_media ADD COLUMN IF NOT EXISTS tmdb_id INTEGER;

@@ -864,8 +864,16 @@ async function downloadSequentialWithResume(
             conn = await openHttpGetStream(directUrl, headers, 25_000, abortSignal);
 
             if (conn.statusCode === 416 && existingBytes > 0) {
+                const cr = String(conn.headers["content-range"] || "");
+                const crMatch = cr.match(/\/(\d+)/);
+                const serverTotal = crMatch ? parseInt(crMatch[1], 10) : existingBytes;
                 conn.destroy();
-                return { success: true, totalBytes: existingBytes };
+                if (serverTotal > 0 && existingBytes === serverTotal) {
+                    return { success: true, totalBytes: serverTotal };
+                }
+                console.warn(`[DOWNLOAD-STREAM] Stale partial file on 416 (disk=${existingBytes}, server=${serverTotal}). Restarting cleanly...`);
+                try { unlinkSync(targetPath); } catch {}
+                continue;
             }
 
             if (conn.statusCode !== 200 && conn.statusCode !== 206) {

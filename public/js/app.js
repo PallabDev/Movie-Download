@@ -2077,6 +2077,7 @@ function formatDownloadDisplayTitle(title, type) {
                     <td>
                         <div style="font-weight: 600; color: #fff; font-size: 13.5px;" title="${escapeHtml(item.title)}">${escapeHtml(cleanTitle)}</div>
                         ${cleanTitle !== item.title ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px; max-width: 420px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</div>` : ''}
+                        ${isFailed && item.error ? `<div style="font-size: 11px; color: #fca5a5; margin-top: 3px; max-width: 440px; line-height: 1.35;" title="${escapeHtml(item.error)}">${escapeHtml(item.error)}</div>` : ''}
                     </td>
                     <td><span class="chip ${item.type === 'movie' ? 'quality' : 'best'}">${escapeHtml(item.type)}</span></td>
                     <td>${escapeHtml(item.fileSize || 'N/A')}</td>

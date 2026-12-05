@@ -43,6 +43,7 @@ export const downloads = pgTable("downloads", {
     eta: varchar("eta", { length: 50 }),
     requestedBy: integer("requested_by").references(() => users.id, { onDelete: "set null" }),
     flickRequestId: varchar("flick_request_id", { length: 100 }),
+    jobMeta: jsonb("job_meta"),
     createdAt: timestamp("created_at").defaultNow().notNull(),
     updatedAt: timestamp("updated_at").defaultNow().notNull(),
 });

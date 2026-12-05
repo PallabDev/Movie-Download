@@ -1,13 +1,14 @@
 import express from "express";
 import cookieParser from "cookie-parser";
 import { randomBytes } from "node:crypto";
+import { basename } from "node:path";
 import { env } from "../../common/utils/env.js";
 import { safeReadJson } from "../../common/utils/http.js";
 import { db, schema } from "../../common/db/index.js";
 import { eq, or, and, desc, like, ilike, sql, count, inArray } from "drizzle-orm";
 import { register, login, extractUser, extractUserAsync, tryRefreshToken, getAllUsers, getUserById, updateUser, deleteUser, type UserRole } from "../../common/auth/auth.js";
 import { checkMovieExists, checkSeriesExists, getLibraryStats, getAllMovies, getAllSeries, checkMediaExists, getSeriesEpisodes, getJellyfinDiagnostics } from "../../common/jellyfin/client.js";
-import { downloadQueue, secureBotFileToSavedMessages } from "../queue/queue.js";
+import { downloadQueue, secureBotFileToSavedMessages, buildPersistedJobMeta, type DownloadJobData } from "../queue/queue.js";
 import { getHarness } from "../../../command/harness.js";
 import { broadcastNewDownload } from "./ws.js";
 import { isBotConnected, isBotConnecting, ensureBotConnected, setBotConnected, setBotConnecting, getAuthState, submitPhone, submitCode, submitPassword, startWebAuth } from "../bot/bot.js";
@@ -2446,34 +2447,41 @@ app.post("/api/download-specific", requireMod, async (req: any, res) => {
             } catch {}
         }
 
-        await db.insert(schema.downloads).values({
-            requestId,
-            title: jobTitle,
-            year: movieYear || null,
-            type: mediaType,
-            status: "queued",
-            season: mediaType === "series" ? (aiMeta.season || 1) : null,
-            episode: mediaType === "series" ? (aiMeta.episode ?? null) : null,
-            fileSize: actualFileSize,
-            requestedBy: req.user.userId,
-            flickRequestId: effectiveFlickId || null,
-        });
-
-        downloadQueue.addJob({
+        const initialJobData: DownloadJobData = {
             requestId,
             type: mediaType,
             title: jobTitle,
             cleanTitle: aiMeta.title,
             year: movieYear,
+            quality: failedResolution,
             season: mediaType === "series" ? (aiMeta.season || 1) : undefined,
             episode: mediaType === "series" ? (aiMeta.episode ?? undefined) : undefined,
             servers,
             fileSize: actualFileSize,
             isBatchPack: Boolean(aiMeta.isBatch),
             fileName: jobFileName,
-            linkUrl,
+            targetUrl: targetUrl || undefined,
+            qualityKey: qualityKey || undefined,
+            linkUrl: linkUrl || undefined,
             flickRequestId: effectiveFlickId || undefined,
+        };
+
+        await db.insert(schema.downloads).values({
+            requestId,
+            title: jobTitle,
+            year: movieYear || null,
+            type: mediaType,
+            quality: failedResolution,
+            status: "queued",
+            season: mediaType === "series" ? (aiMeta.season || 1) : null,
+            episode: mediaType === "series" ? (aiMeta.episode ?? null) : null,
+            fileSize: actualFileSize,
+            requestedBy: req.user.userId,
+            flickRequestId: effectiveFlickId || null,
+            jobMeta: buildPersistedJobMeta(initialJobData),
         });
+
+        downloadQueue.addJob(initialJobData);
 
         // If this download fulfills a Flick request, update status and send webhook
         if (effectiveFlickId) {
@@ -2531,10 +2539,27 @@ app.post("/api/download-specific", requireMod, async (req: any, res) => {
 app.get("/api/download/inspect/:requestId", requireMod, async (req: any, res) => {
     try {
         const { requestId } = req.params;
-        const trace = downloadTraceLogs.get(requestId);
+        let trace = downloadTraceLogs.get(requestId);
         const [row] = await db.select().from(schema.downloads).where(eq(schema.downloads.requestId, requestId)).limit(1);
         if (!row && !trace) {
             return res.status(404).json({ success: false, error: "Download record not found" });
+        }
+        if (!trace && row && (row as any).jobMeta) {
+            const meta: any = (row as any).jobMeta;
+            const srvs = Array.isArray(meta.servers) ? meta.servers : [];
+            trace = {
+                requestId,
+                title: row.title,
+                targetUrl: meta.targetUrl,
+                linkUrl: meta.linkUrl,
+                qualityKey: meta.qualityKey,
+                servers: srvs,
+                primaryServer: srvs[0] || null,
+                totalServers: srvs.length,
+                fileSize: row.fileSize,
+                fileName: meta.fileName,
+                resolvedAt: row.updatedAt || row.createdAt,
+            };
         }
         return res.json({
             success: true,
@@ -2640,6 +2665,20 @@ app.post(["/api/select", "/api/download"], requireMod, async (req: any, res) => 
                 const epTitle = `${cleanSeriesTitle} - S${String(cleanSeason).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")}`;
                 const epFileName = `${cleanSeriesTitle} - S${String(cleanSeason).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")}.mkv`;
 
+                const epJobData: DownloadJobData = {
+                    requestId: epReqId,
+                    type: "series",
+                    title: epTitle,
+                    cleanTitle: cleanSeriesTitle,
+                    season: cleanSeason,
+                    episode: ep.episodeNum,
+                    servers: ep.servers,
+                    fileSize: ep.servers[0]?.file_size || "720p",
+                    fileName: epFileName,
+                    targetUrl: chosenUrl,
+                    qualityKey: quality.qualityKey,
+                };
+
                 await db.insert(schema.downloads).values({
                     requestId: epReqId,
                     title: epTitle,
@@ -2649,18 +2688,10 @@ app.post(["/api/select", "/api/download"], requireMod, async (req: any, res) => 
                     episode: ep.episodeNum,
                     fileSize: ep.servers[0]?.file_size || "720p",
                     requestedBy: req.user.userId,
+                    jobMeta: buildPersistedJobMeta(epJobData),
                 });
 
-                downloadQueue.addJob({
-                    requestId: epReqId,
-                    type: "series",
-                    title: epTitle,
-                    season: cleanSeason,
-                    episode: ep.episodeNum,
-                    servers: ep.servers,
-                    fileSize: ep.servers[0]?.file_size || "720p",
-                    fileName: epFileName,
-                });
+                downloadQueue.addJob(epJobData);
 
                 broadcastNewDownload({
                     jobId: epReqId,
@@ -2709,19 +2740,7 @@ app.post(["/api/select", "/api/download"], requireMod, async (req: any, res) => 
         const jobTitle = formatMediaJobTitle(aiMeta);
         const jobFileName = formatMediaFileName(aiMeta);
 
-        await db.insert(schema.downloads).values({
-            requestId,
-            title: jobTitle,
-            year: chosenYear || null,
-            type: mediaType,
-            status: "queued",
-            season: mediaType === "series" ? (aiMeta.season !== undefined && aiMeta.season !== null ? aiMeta.season : 1) : null,
-            episode: mediaType === "series" ? (aiMeta.episode ?? null) : null,
-            fileSize,
-            requestedBy: req.user.userId,
-        });
-
-        downloadQueue.addJob({
+        const selectJobData: DownloadJobData = {
             requestId,
             type: mediaType,
             title: jobTitle,
@@ -2732,7 +2751,24 @@ app.post(["/api/select", "/api/download"], requireMod, async (req: any, res) => 
             isBatchPack: mediaType === "series" && (quality.isBatchPack || Boolean(aiMeta.isBatch)),
             season: mediaType === "series" ? (aiMeta.season !== undefined && aiMeta.season !== null ? aiMeta.season : 1) : undefined,
             fileName: jobFileName,
+            targetUrl: chosenUrl,
+            qualityKey: quality.qualityKey,
+        };
+
+        await db.insert(schema.downloads).values({
+            requestId,
+            title: jobTitle,
+            year: chosenYear || null,
+            type: mediaType,
+            status: "queued",
+            season: mediaType === "series" ? (aiMeta.season !== undefined && aiMeta.season !== null ? aiMeta.season : 1) : null,
+            episode: mediaType === "series" ? (aiMeta.episode ?? null) : null,
+            fileSize,
+            requestedBy: req.user.userId,
+            jobMeta: buildPersistedJobMeta(selectJobData),
         });
+
+        downloadQueue.addJob(selectJobData);
 
         broadcastNewDownload({
             jobId: requestId,
@@ -2786,6 +2822,21 @@ app.post("/api/select-all-episodes", requireMod, async (req: any, res) => {
             const jobTitle = formatMediaJobTitle(batchMeta);
             const jobFileName = formatMediaFileName(batchMeta);
 
+            const batchJobData: DownloadJobData = {
+                requestId,
+                type: "series",
+                title: jobTitle,
+                cleanTitle: batchMeta.title,
+                year: batchMeta.year || undefined,
+                servers: quality.servers,
+                fileSize,
+                isBatchPack: true,
+                season: batchMeta.season !== undefined && batchMeta.season !== null ? batchMeta.season : 1,
+                fileName: jobFileName,
+                targetUrl: chosenUrl,
+                qualityKey: quality.qualityKey,
+            };
+
             await db.insert(schema.downloads).values({
                 requestId,
                 title: jobTitle,
@@ -2795,19 +2846,10 @@ app.post("/api/select-all-episodes", requireMod, async (req: any, res) => {
                 year: batchMeta.year || null,
                 fileSize,
                 requestedBy: req.user.userId,
+                jobMeta: buildPersistedJobMeta(batchJobData),
             });
 
-            downloadQueue.addJob({
-                requestId,
-                type: "series",
-                title: jobTitle,
-                year: batchMeta.year || undefined,
-                servers: quality.servers,
-                fileSize,
-                isBatchPack: true,
-                season: batchMeta.season !== undefined && batchMeta.season !== null ? batchMeta.season : 1,
-                fileName: jobFileName,
-            });
+            downloadQueue.addJob(batchJobData);
 
             broadcastNewDownload({
                 jobId: requestId,
@@ -2832,6 +2874,21 @@ app.post("/api/select-all-episodes", requireMod, async (req: any, res) => {
                 const epTitle = `${cleanSeriesTitle} - S${String(cleanSeason).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")}`;
                 const epFileName = `${cleanSeriesTitle} - S${String(cleanSeason).padStart(2, "0")}E${String(ep.episodeNum).padStart(2, "0")}.mkv`;
 
+                const bulkEpJobData: DownloadJobData = {
+                    requestId: epReqId,
+                    type: "series",
+                    title: epTitle,
+                    cleanTitle: cleanSeriesTitle,
+                    season: cleanSeason,
+                    episode: ep.episodeNum,
+                    year: aiMeta.year || undefined,
+                    servers: ep.servers,
+                    fileSize: ep.servers[0]?.file_size || "720p",
+                    fileName: epFileName,
+                    targetUrl: chosenUrl,
+                    qualityKey: quality.qualityKey,
+                };
+
                 await db.insert(schema.downloads).values({
                     requestId: epReqId,
                     title: epTitle,
@@ -2842,19 +2899,10 @@ app.post("/api/select-all-episodes", requireMod, async (req: any, res) => {
                     year: aiMeta.year || null,
                     fileSize: ep.servers[0]?.file_size || "720p",
                     requestedBy: req.user.userId,
+                    jobMeta: buildPersistedJobMeta(bulkEpJobData),
                 });
 
-                downloadQueue.addJob({
-                    requestId: epReqId,
-                    type: "series",
-                    title: epTitle,
-                    season: cleanSeason,
-                    episode: ep.episodeNum,
-                    year: aiMeta.year || undefined,
-                    servers: ep.servers,
-                    fileSize: ep.servers[0]?.file_size || "720p",
-                    fileName: epFileName,
-                });
+                downloadQueue.addJob(bulkEpJobData);
 
                 queued.push({ episode: ep.episodeNum, title: epTitle, status: "queued" });
             }
@@ -2931,6 +2979,40 @@ app.post("/api/downloads/:id/pause", requireMod, async (req: any, res) => {
     }
 });
 
+function buildDownloadJobFromDbRow(row: any, forceReResolve = false): DownloadJobData {
+    const meta: any = (row?.jobMeta && typeof row.jobMeta === "object") ? row.jobMeta : {};
+    const pathBaseName = row.downloadPath ? basename(String(row.downloadPath)) : undefined;
+    const isBatch = Boolean(
+        meta.isBatchPack ||
+        (row.type === "series" && (row.episode === null || row.episode === undefined) && /\b(?:batch|full\s*season|all\s*episodes)\b/i.test(row.title || "")) ||
+        (pathBaseName && /\.(?:zip|rar|tar|gz)$/i.test(pathBaseName))
+    );
+    const resolvedFileName = meta.fileName || pathBaseName || `${row.title}${isBatch ? ".zip" : ".mkv"}`;
+
+    return {
+        requestId: row.requestId,
+        type: (row.type as any) || "movie",
+        title: row.title,
+        cleanTitle: meta.cleanTitle || undefined,
+        year: row.year || undefined,
+        season: row.season ?? undefined,
+        episode: row.episode ?? undefined,
+        quality: row.quality || meta.quality || undefined,
+        fileSize: row.fileSize || undefined,
+        isBatchPack: isBatch,
+        fileName: resolvedFileName,
+        targetUrl: meta.targetUrl || undefined,
+        qualityKey: meta.qualityKey || undefined,
+        linkUrl: meta.linkUrl || undefined,
+        downloadUrl: meta.downloadUrl || undefined,
+        servers: Array.isArray(meta.servers) && meta.servers.length > 0 ? meta.servers : undefined,
+        flickRequestId: row.flickRequestId || undefined,
+        forceReResolve,
+        bot: row.botUsername || "ProSearchM11Bot",
+        btnMsgId: 0,
+    };
+}
+
 app.post("/api/downloads/:id/resume", requireMod, async (req: any, res) => {
     try {
         const { id } = req.params;
@@ -2939,19 +3021,10 @@ app.post("/api/downloads/:id/resume", requireMod, async (req: any, res) => {
             const rows = await db.select().from(schema.downloads).where(
                 or(eq(schema.downloads.requestId, id), ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))]))
             );
-            if (rows && rows[0]) {
-                const row = rows[0];
-                downloadQueue.addJob({
-                    requestId: row.requestId,
-                    bot: (row as any).botUsername || "ProSearchM11Bot",
-                    btnMsgId: 0,
-                    type: (row.type as any) || "movie",
-                    title: row.title,
-                    year: row.year || undefined,
-                    fileSize: row.fileSize || undefined,
-                    fileName: row.title + ".mp4",
-                });
+            if (!rows || !rows[0]) {
+                return res.status(404).json({ success: false, error: "Download record not found" });
             }
+            downloadQueue.addJob(buildDownloadJobFromDbRow(rows[0], false));
         }
         await db.update(schema.downloads).set({ status: "queued", updatedAt: new Date() }).where(
             or(eq(schema.downloads.requestId, id), ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))]))
@@ -2971,19 +3044,10 @@ app.post("/api/downloads/:id/retry", requireMod, async (req: any, res) => {
             const rows = await db.select().from(schema.downloads).where(
                 or(eq(schema.downloads.requestId, id), ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))]))
             );
-            if (rows && rows[0]) {
-                const row = rows[0];
-                downloadQueue.addJob({
-                    requestId: row.requestId,
-                    bot: (row as any).botUsername || "ProSearchM11Bot",
-                    btnMsgId: 0,
-                    type: (row.type as any) || "movie",
-                    title: row.title,
-                    year: row.year || undefined,
-                    fileSize: row.fileSize || undefined,
-                    fileName: row.title + ".mp4",
-                });
+            if (!rows || !rows[0]) {
+                return res.status(404).json({ success: false, error: "Download record not found" });
             }
+            downloadQueue.addJob(buildDownloadJobFromDbRow(rows[0], true));
         }
         await db.update(schema.downloads).set({ status: "queued", error: null, updatedAt: new Date() }).where(
             or(eq(schema.downloads.requestId, id), ...(isNaN(Number(id)) ? [] : [eq(schema.downloads.id, Number(id))]))

@@ -10,11 +10,14 @@ import {
     type DownloadProgress
 } from "../download/downloader.js";
 import {
+    searchMedia,
+    getMediaFormatDetails,
     getDownloadLinks,
     resolveSpecificFormatLink,
     selectBest720pQuality,
     sortServersByPriority,
-    type DownloadServer
+    type DownloadServer,
+    type ScraperSourceConfig
 } from "../download/api-client.js";
 import { broadcastDownloadProgress, broadcastDownloadComplete } from "../web/ws.js";
 import { lookupMedia, cleanMediaTitle } from "../../common/tmdb/client.js";
@@ -27,6 +30,7 @@ export interface DownloadJobData {
     year?: string;
     season?: number;
     episode?: number;
+    quality?: string;
     fileSize?: string;
     qualityKey?: string;
     targetUrl?: string;
@@ -38,6 +42,7 @@ export interface DownloadJobData {
     cleanTitle?: string;
     linkUrl?: string;
     flickRequestId?: string;
+    forceReResolve?: boolean;
     // Legacy compatibility fields
     bot?: string;
     btnMsgId?: number;
@@ -47,6 +52,20 @@ export interface DownloadJobData {
     buttonRow?: number;
     buttonCol?: number;
     savedMsgId?: number;
+}
+
+export function buildPersistedJobMeta(data: Partial<DownloadJobData>): Record<string, any> {
+    return {
+        ...(data.targetUrl ? { targetUrl: data.targetUrl } : {}),
+        ...(data.qualityKey ? { qualityKey: data.qualityKey } : {}),
+        ...(data.linkUrl ? { linkUrl: data.linkUrl } : {}),
+        ...(data.downloadUrl ? { downloadUrl: data.downloadUrl } : {}),
+        ...(Array.isArray(data.servers) && data.servers.length > 0 ? { servers: data.servers } : {}),
+        ...(typeof data.isBatchPack === "boolean" ? { isBatchPack: data.isBatchPack } : {}),
+        ...(data.fileName ? { fileName: data.fileName } : {}),
+        ...(data.cleanTitle ? { cleanTitle: data.cleanTitle } : {}),
+        ...(data.quality ? { quality: data.quality } : {}),
+    };
 }
 
 export interface Job {
@@ -67,9 +86,19 @@ class MemoryQueue {
     setProcessor(fn: (job: Job) => Promise<void>) { this.processor = fn; }
 
     addJob(data: DownloadJobData): Job {
-        // 1. If job with same requestId already exists, reuse or update
+        const hasRecoveryFields = Boolean(data.targetUrl || data.linkUrl || data.downloadUrl || (data.servers && data.servers.length > 0));
+        if (hasRecoveryFields) {
+            updateDB(data.requestId, { jobMeta: buildPersistedJobMeta(data) }).catch(() => {});
+        }
+
+        // 1. If job with same requestId already exists, reuse and merge updated recovery fields
         const existing = Array.from(this.jobs.values()).find(j => j.data.requestId === data.requestId);
         if (existing) {
+            for (const [k, v] of Object.entries(data)) {
+                if (v !== undefined) {
+                    (existing.data as any)[k] = v;
+                }
+            }
             existing.status = "waiting";
             activeJobSignals.set(data.requestId, { paused: false, cancelled: false, abortController: new AbortController() });
             console.log(`[QUEUE] Reusing existing job for "${data.title}" (requestId: ${data.requestId})`);
@@ -137,9 +166,10 @@ class MemoryQueue {
         const job = Array.from(this.jobs.values()).find(j => j.data.requestId === requestId);
         if (job) {
             job.status = "waiting";
+            job.data.forceReResolve = true;
             activeJobSignals.set(requestId, { paused: false, cancelled: false, abortController: new AbortController() });
             updateDB(requestId, { status: "queued", error: null }).catch(() => {});
-            console.log(`[QUEUE] Job retrying: "${job.data.title}"`);
+            console.log(`[QUEUE] Job retrying (re-resolving links): "${job.data.title}"`);
             setTimeout(() => this.runNext(), 0);
             return true;
         }
@@ -236,6 +266,151 @@ export async function secureBotFileToSavedMessages(..._args: any[]): Promise<any
     return null;
 }
 
+async function getEnabledScraperSourcesForWorker(): Promise<ScraperSourceConfig[] | undefined> {
+    try {
+        const rows = await db.select().from(schema.scraperSources)
+            .where(eq(schema.scraperSources.enabled, true))
+            .orderBy(schema.scraperSources.priority);
+        if (rows && rows.length > 0) {
+            return rows.map((r) => ({
+                name: r.name,
+                type: r.type,
+                baseUrl: r.baseUrl,
+                enabled: Boolean(r.enabled),
+                priority: r.priority,
+            }));
+        }
+    } catch {}
+    return undefined;
+}
+
+function normalizeRetryMatchText(val: string): string {
+    return (val || "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, " ")
+        .trim();
+}
+
+async function recoverServersViaScraperSearch(data: DownloadJobData): Promise<DownloadServer[]> {
+    const rawTitle = data.cleanTitle || data.title || "";
+    const strippedRaw = rawTitle
+        .replace(/\((?:full\s*batch|full\s*season|batch\s*pack|all\s*episodes|19\d{2}|20\d{2}|season\s*\d+)\)/gi, " ")
+        .replace(/[-–—]\s*season\s*\d+/gi, " ")
+        .replace(/\bS\d{1,2}(?:[-._\s]*E\d{1,3})?\b/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    const cleaned = cleanMediaTitle(strippedRaw || rawTitle);
+    const searchQuery = cleaned.title || strippedRaw || rawTitle;
+    if (!searchQuery || searchQuery.length < 2) return [];
+
+    console.log(`[WORKER RECOVERY] Searching scrapers to recover links for "${data.title}" (query="${searchQuery}", type=${data.type}, size="${data.fileSize || ""}")`);
+    const sources = await getEnabledScraperSourcesForWorker();
+    let hits = await searchMedia(searchQuery, sources);
+    if ((!hits || hits.length === 0) && data.year) {
+        hits = await searchMedia(`${searchQuery} ${data.year}`, sources);
+    }
+    if (!hits || hits.length === 0) return [];
+
+    const targetTokens = normalizeRetryMatchText(searchQuery).split(" ").filter(t => t.length >= 2);
+    const normWantedSize = normalizeRetryMatchText(data.fileSize || "");
+    const targetSeason = data.season || cleaned.season || 1;
+
+    const scoredHits = hits.map((hit) => {
+        const hitText = normalizeRetryMatchText(hit.name || "");
+        let score = 0;
+        for (const tok of targetTokens) {
+            if (hitText.includes(tok)) score += 10;
+        }
+        if (data.year && (hit.name || "").includes(String(data.year))) score += 5;
+        const isHitSeries = /\b(?:season|s\d{1,2}|episodes|batch)\b/i.test(hit.name || "");
+        if (data.type === "series" && isHitSeries) score += 6;
+        if (data.type === "movie" && !isHitSeries) score += 4;
+        return { hit, score };
+    })
+        .filter(x => x.score >= Math.min(10, targetTokens.length * 5))
+        .sort((a, b) => b.score - a.score);
+
+    const candidatesToTry = (scoredHits.length > 0 ? scoredHits.map(x => x.hit) : hits).slice(0, 3);
+
+    for (const candidate of candidatesToTry) {
+        try {
+            const parsed = await getMediaFormatDetails(candidate.url);
+            if (parsed) {
+                const candidateFormats: Array<{ qualityKey?: string; linkUrl?: string; resolution?: string; fileSize?: string; label?: string; season?: number; isRecommended?: boolean }> = [];
+                if (data.type === "series") {
+                    if (data.episode !== undefined && data.episode !== null && Array.isArray(parsed.seriesEpisodes)) {
+                        const ep = parsed.seriesEpisodes.find(e => e.episodeNum === data.episode);
+                        if (ep?.qualities?.length) {
+                            candidateFormats.push(...ep.qualities);
+                        }
+                    }
+                    if (Array.isArray(parsed.seriesBatches) && parsed.seriesBatches.length > 0) {
+                        const seasonRegex = new RegExp(`(?:season\\s*0?${targetSeason}\\b|\\bs0?${targetSeason}\\b)`, "i");
+                        const seasonMatches = parsed.seriesBatches.filter(b => seasonRegex.test(`${b.label || ""} ${b.qualityKey || ""}`));
+                        const pool = seasonMatches.length > 0 ? seasonMatches : parsed.seriesBatches;
+                        candidateFormats.push(...pool);
+                    }
+                } else if (Array.isArray(parsed.movieFormats)) {
+                    candidateFormats.push(...parsed.movieFormats);
+                }
+
+                // Rank exact size/quality match first, then 720p/recommended
+                const rankedFormats = candidateFormats
+                    .filter(f => f && (f.linkUrl || f.qualityKey))
+                    .sort((a, b) => {
+                        const scoreFmt = (f: typeof a) => {
+                            let s = 0;
+                            if (normWantedSize && normalizeRetryMatchText(f.fileSize || f.label || "").includes(normWantedSize)) s += 30;
+                            if (data.quality && normalizeRetryMatchText(f.resolution || f.label || "").includes(normalizeRetryMatchText(data.quality))) s += 15;
+                            if (/720p/i.test(f.resolution || f.label || "")) s += 6;
+                            if (f.isRecommended) s += 4;
+                            return s;
+                        };
+                        return scoreFmt(b) - scoreFmt(a);
+                    });
+
+                for (const fmt of rankedFormats.slice(0, 3)) {
+                    try {
+                        const resolved = await resolveSpecificFormatLink(candidate.url, fmt.qualityKey, fmt.linkUrl);
+                        if (resolved.servers && resolved.servers.length > 0) {
+                            data.targetUrl = candidate.url;
+                            data.qualityKey = fmt.qualityKey || data.qualityKey;
+                            data.linkUrl = fmt.linkUrl || data.linkUrl;
+                            data.servers = resolved.servers;
+                            updateDB(data.requestId, { jobMeta: buildPersistedJobMeta(data) }).catch(() => {});
+                            console.log(`[WORKER RECOVERY] Recovered ${resolved.servers.length} CDN server(s) from "${candidate.name}"`);
+                            return resolved.servers;
+                        }
+                    } catch {}
+                }
+            }
+
+            // Full page fallback via getDownloadLinks + selectBest720pQuality
+            const fullDetails = await getDownloadLinks(candidate.url);
+            const best = selectBest720pQuality(fullDetails);
+            if (best) {
+                let recoveredServers = best.servers || [];
+                if (best.isEpisodeList && best.episodes && best.episodes.length > 0) {
+                    const ep = data.episode ? best.episodes.find(e => e.episodeNum === data.episode) : best.episodes[0];
+                    recoveredServers = ep ? ep.servers : best.episodes[0].servers;
+                }
+                if (recoveredServers.length > 0) {
+                    data.targetUrl = candidate.url;
+                    data.qualityKey = best.qualityKey || data.qualityKey;
+                    data.servers = recoveredServers;
+                    updateDB(data.requestId, { jobMeta: buildPersistedJobMeta(data) }).catch(() => {});
+                    console.log(`[WORKER RECOVERY] Recovered ${recoveredServers.length} fallback server(s) from "${candidate.name}"`);
+                    return recoveredServers;
+                }
+            }
+        } catch (err: any) {
+            console.warn(`[WORKER RECOVERY] Candidate "${candidate.name}" failed: ${err?.message}`);
+        }
+    }
+
+    return [];
+}
+
 export function createDownloadWorker() {
     console.log("[QUEUE] High-speed HTTP direct download worker initialized");
 
@@ -268,9 +443,12 @@ export function createDownloadWorker() {
             console.log(`[WORKER] Starting download job: "${data.title}" (Type: ${data.type})`);
             await updateDB(data.requestId, { status: "downloading", error: null });
 
-            let servers: DownloadServer[] = data.servers || [];
+            let cachedServers: DownloadServer[] = [...(data.servers || [])];
+            const shouldForceRefresh = Boolean(data.forceReResolve);
+            data.forceReResolve = false;
+            let servers: DownloadServer[] = shouldForceRefresh ? [] : [...cachedServers];
 
-            // If servers not yet resolved but targetUrl exists, resolve direct download links
+            // If servers not yet resolved (or forced refresh on Retry) and targetUrl/linkUrl exist, resolve fresh links
             if (servers.length === 0 && (data.targetUrl || data.linkUrl)) {
                 if (data.qualityKey || data.linkUrl) {
                     console.log(`[WORKER] Resolving specific format: quality="${data.qualityKey}", url="${data.targetUrl || data.linkUrl}"`);
@@ -288,21 +466,25 @@ export function createDownloadWorker() {
 
                 if (servers.length === 0 && data.targetUrl) {
                     console.log(`[WORKER] Falling back to full download link resolution for: ${data.targetUrl}`);
-                    const details = await getDownloadLinks(data.targetUrl);
-                    const quality = selectBest720pQuality(details);
-                    if (quality) {
-                        if (quality.isEpisodeList && quality.episodes && quality.episodes.length > 0) {
-                            const ep = data.episode ? quality.episodes.find(e => e.episodeNum === data.episode) : quality.episodes[0];
-                            servers = ep ? ep.servers : quality.episodes[0].servers;
-                        } else {
-                            servers = quality.servers;
+                    try {
+                        const details = await getDownloadLinks(data.targetUrl, shouldForceRefresh);
+                        const quality = selectBest720pQuality(details);
+                        if (quality) {
+                            if (quality.isEpisodeList && quality.episodes && quality.episodes.length > 0) {
+                                const ep = data.episode ? quality.episodes.find(e => e.episodeNum === data.episode) : quality.episodes[0];
+                                servers = ep ? ep.servers : quality.episodes[0].servers;
+                            } else {
+                                servers = quality.servers;
+                            }
                         }
+                    } catch (err: any) {
+                        console.warn(`[WORKER] Full link resolution warning: ${err.message}`);
                     }
                 }
             }
 
-            // If a single direct downloadUrl was given, format it as a server entry
-            if (servers.length === 0 && data.downloadUrl) {
+            // If a single direct downloadUrl was given and no fresh resolution succeeded yet
+            if (servers.length === 0 && !shouldForceRefresh && data.downloadUrl) {
                 servers = [{
                     server_name: "Direct CDN Server",
                     server_type: "💾 Direct Fast CDN",
@@ -311,8 +493,30 @@ export function createDownloadWorker() {
                 }];
             }
 
+            // Auto-recover from enabled scrapers if no links exist (e.g. retried after restart or expired URLs)
             if (servers.length === 0) {
-                throw new Error(`This download link is currently unavailable or has expired on the upstream server. Please try selecting another quality or release.`);
+                servers = await recoverServersViaScraperSearch(data);
+            }
+
+            // Last resort: use previously cached servers or direct downloadUrl if search recovery failed
+            if (servers.length === 0 && cachedServers.length > 0) {
+                servers = cachedServers;
+            } else if (servers.length === 0 && data.downloadUrl) {
+                servers = [{
+                    server_name: "Direct CDN Server",
+                    server_type: "💾 Direct Fast CDN",
+                    download_url: data.downloadUrl,
+                    file_size: data.fileSize
+                }];
+            }
+
+            if (servers.length > 0) {
+                data.servers = servers;
+                updateDB(data.requestId, { jobMeta: buildPersistedJobMeta(data) }).catch(() => {});
+            }
+
+            if (servers.length === 0) {
+                throw new Error(`Could not find working upstream download links for "${data.title}". Try selecting another quality or release from Media Catalog.`);
             }
 
             // 1. Strict series detection: preserve series classification and check archives/keywords
