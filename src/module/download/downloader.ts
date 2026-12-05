@@ -1,9 +1,15 @@
-import { existsSync, mkdirSync, statSync, readdirSync, createWriteStream, unlinkSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, statSync, readdirSync, createWriteStream, unlinkSync, rmdirSync, renameSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { open as fsOpen } from "node:fs/promises";
+import http from "node:http";
+import https from "node:https";
 import { resolve, join, extname, basename, dirname, sep } from "node:path";
-import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { getHarness } from "../../../command/harness.js";
 import { normalizeDirectStreamUrl, type DownloadServer, DL_API_BASE_URL } from "./api-client.js";
+
+// Force IPv4 keep-alive agents to avoid Docker/Node undici IPv6 dial stalls
+const httpDownloadAgent = new http.Agent({ keepAlive: true, maxSockets: 24, family: 4 } as any);
+const httpsDownloadAgent = new https.Agent({ keepAlive: true, maxSockets: 24, family: 4 } as any);
 
 const DOWNLOAD_ROOT = resolve(process.cwd(), "download");
 
@@ -221,7 +227,7 @@ export function isDownloadPathOnDisk(filePath?: string | null): boolean {
     const resolved = resolvePathInsideDownloadRoot(filePath);
     if (!resolved) return false;
 
-    for (const candidate of getTempFileCandidates(resolved)) {
+    for (const candidate of [...getTempFileCandidates(resolved), `${resolved}.part.meta`]) {
         try {
             if (existsSync(candidate) && statSync(candidate).isFile()) {
                 return true;
@@ -260,7 +266,7 @@ export function deleteDownloadedFile(filePath?: string | null): {
     const deletedPaths: string[] = [];
     const errors: string[] = [];
 
-    for (const candidate of getTempFileCandidates(resolved)) {
+    for (const candidate of [...getTempFileCandidates(resolved), `${resolved}.part.meta`]) {
         try {
             if (existsSync(candidate) && statSync(candidate).isFile()) {
                 unlinkSync(candidate);
@@ -346,134 +352,559 @@ export interface DownloadProgress {
     totalStr: string;
 }
 
+function buildDownloadHeaders(directUrl: string): Record<string, string> {
+    const headers: Record<string, string> = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "*/*",
+    };
+    if (directUrl.includes("workers.dev") || directUrl.includes("hubcloud") || directUrl.includes("hubdrive")) {
+        headers["Referer"] = "https://gamerxyt.com/";
+    } else if (directUrl.includes("fast-dl") || directUrl.includes("nexdrive") || directUrl.includes("gdflix")) {
+        headers["Referer"] = "https://vegamoviess.foo/";
+    } else if (directUrl.includes("pixeldrain")) {
+        headers["Referer"] = "https://pixeldrain.com/";
+    }
+    return headers;
+}
+
+interface HttpStreamResponse {
+    statusCode: number;
+    headers: http.IncomingHttpHeaders;
+    stream: http.IncomingMessage;
+    finalUrl: string;
+    destroy: () => void;
+}
+
 /**
- * Downloads a file via direct HTTP chunk stream with Range resume and multi-server fallback
+ * Performs an IPv4-pinned HTTP(S) GET with redirect support and socket stall detection.
  */
-export async function downloadHttpStream(
-    servers: DownloadServer[],
+function openHttpGetStream(
+    rawUrl: string,
+    headers: Record<string, string>,
+    stallTimeoutMs: number,
+    abortSignal?: AbortSignal,
+    maxRedirects = 5
+): Promise<HttpStreamResponse> {
+    return new Promise((resolvePromise, rejectPromise) => {
+        if (abortSignal?.aborted) {
+            return rejectPromise(Object.assign(new Error("Download aborted by user"), { name: "AbortError" }));
+        }
+
+        let currentReq: http.ClientRequest | null = null;
+        let settled = false;
+
+        const onAbort = () => {
+            try { currentReq?.destroy(Object.assign(new Error("Download aborted by user"), { name: "AbortError" })); } catch {}
+            if (!settled) {
+                settled = true;
+                rejectPromise(Object.assign(new Error("Download aborted by user"), { name: "AbortError" }));
+            }
+        };
+        abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+        const cleanupAbort = () => {
+            abortSignal?.removeEventListener("abort", onAbort);
+        };
+
+        const issue = (targetUrl: string, redirectsLeft: number) => {
+            let parsed: URL;
+            try {
+                parsed = new URL(targetUrl);
+            } catch (e: any) {
+                cleanupAbort();
+                if (!settled) {
+                    settled = true;
+                    rejectPromise(e);
+                }
+                return;
+            }
+
+            const isHttps = parsed.protocol === "https:";
+            const transport = isHttps ? https : http;
+            const agent = isHttps ? httpsDownloadAgent : httpDownloadAgent;
+            const reqHeaders: Record<string, string> = { ...headers };
+
+            const req = transport.get(
+                parsed,
+                { agent, family: 4, headers: reqHeaders },
+                (res) => {
+                    const statusCode = res.statusCode || 0;
+                    const location = res.headers.location;
+                    if ([301, 302, 303, 307, 308].includes(statusCode) && location && redirectsLeft > 0) {
+                        res.resume();
+                        const nextUrl = new URL(location, parsed).toString();
+                        issue(nextUrl, redirectsLeft - 1);
+                        return;
+                    }
+
+                    res.setTimeout(stallTimeoutMs, () => {
+                        res.destroy(new Error(`Upstream read stalled for ${Math.round(stallTimeoutMs / 1000)}s`));
+                    });
+                    res.once("close", cleanupAbort);
+
+                    if (!settled) {
+                        settled = true;
+                        resolvePromise({
+                            statusCode,
+                            headers: res.headers,
+                            stream: res,
+                            finalUrl: parsed.toString(),
+                            destroy: () => {
+                                cleanupAbort();
+                                try { req.destroy(); } catch {}
+                                try { res.destroy(); } catch {}
+                            }
+                        });
+                    }
+                }
+            );
+            currentReq = req;
+
+            req.setTimeout(stallTimeoutMs, () => {
+                req.destroy(new Error(`Upstream request timed out after ${Math.round(stallTimeoutMs / 1000)}s`));
+            });
+
+            req.on("error", (err) => {
+                cleanupAbort();
+                if (!settled) {
+                    settled = true;
+                    rejectPromise(err);
+                }
+            });
+        };
+
+        issue(rawUrl, maxRedirects);
+    });
+}
+
+function parseTotalBytesFromHeaders(headers: http.IncomingHttpHeaders, rangeStartOffset = 0): { totalBytes: number; supportsRange: boolean } {
+    const contentRange = String(headers["content-range"] || "");
+    const contentLength = String(headers["content-length"] || "");
+    const acceptRanges = String(headers["accept-ranges"] || "").toLowerCase();
+
+    if (contentRange) {
+        const match = contentRange.match(/\/(\d+)/);
+        if (match) {
+            return { totalBytes: parseInt(match[1], 10), supportsRange: true };
+        }
+    }
+
+    const parsedLen = contentLength ? parseInt(contentLength, 10) : 0;
+    return {
+        totalBytes: parsedLen > 0 ? rangeStartOffset + parsedLen : 0,
+        supportsRange: acceptRanges === "bytes"
+    };
+}
+
+interface ProbeResult {
+    srv: DownloadServer;
+    directUrl: string;
+    bytesPerSec: number;
+    totalBytes: number;
+    supportsRange: boolean;
+    isHtml: boolean;
+    error?: string;
+}
+
+const PROBE_SAMPLE_BYTES = 512 * 1024;
+
+async function probeMirrorSpeed(srv: DownloadServer, directUrl: string, abortSignal?: AbortSignal): Promise<ProbeResult> {
+    const headers = {
+        ...buildDownloadHeaders(directUrl),
+        Range: `bytes=0-${PROBE_SAMPLE_BYTES - 1}`
+    };
+    const t0 = Date.now();
+    let conn: HttpStreamResponse | null = null;
+    try {
+        conn = await openHttpGetStream(directUrl, headers, 3500, abortSignal);
+        const ct = String(conn.headers["content-type"] || "").toLowerCase();
+        const cd = String(conn.headers["content-disposition"] || "");
+        if (conn.statusCode === 416) {
+            conn.destroy();
+            return { srv, directUrl, bytesPerSec: 0, totalBytes: 0, supportsRange: true, isHtml: false, error: "HTTP 416" };
+        }
+        if (conn.statusCode !== 200 && conn.statusCode !== 206) {
+            conn.destroy();
+            return { srv, directUrl, bytesPerSec: 0, totalBytes: 0, supportsRange: false, isHtml: false, error: `HTTP ${conn.statusCode}` };
+        }
+        if (ct.includes("text/html") && !cd) {
+            conn.destroy();
+            return { srv, directUrl, bytesPerSec: 0, totalBytes: 0, supportsRange: false, isHtml: true, error: `HTML response (${ct})` };
+        }
+
+        const { totalBytes, supportsRange: hdrRange } = parseTotalBytesFromHeaders(conn.headers, 0);
+        const supportsRange = conn.statusCode === 206 || hdrRange;
+
+        const received = await new Promise<number>((resolveBytes, rejectBytes) => {
+            let n = 0;
+            let done = false;
+            const finish = (err?: any) => {
+                if (done) return;
+                done = true;
+                try { conn?.destroy(); } catch {}
+                if (err && n === 0) rejectBytes(err);
+                else resolveBytes(n);
+            };
+            conn!.stream.on("data", (chunk: Buffer) => {
+                n += chunk.length;
+                if (n >= PROBE_SAMPLE_BYTES) {
+                    finish();
+                }
+            });
+            conn!.stream.once("end", () => finish());
+            conn!.stream.once("error", (err) => finish(err));
+        });
+
+        const elapsedSec = Math.max(0.05, (Date.now() - t0) / 1000);
+        return {
+            srv,
+            directUrl,
+            bytesPerSec: received / elapsedSec,
+            totalBytes,
+            supportsRange,
+            isHtml: false
+        };
+    } catch (err: any) {
+        try { conn?.destroy(); } catch {}
+        return {
+            srv,
+            directUrl,
+            bytesPerSec: 0,
+            totalBytes: 0,
+            supportsRange: false,
+            isHtml: false,
+            error: err?.message || String(err)
+        };
+    }
+}
+
+interface ChunkMetaFile {
+    totalBytes: number;
+    chunkSize: number;
+    completed: number[];
+}
+
+function loadOrInitChunkMeta(metaPath: string, partPath: string, totalBytes: number, chunkSize: number): Set<number> {
+    if (existsSync(metaPath) && existsSync(partPath)) {
+        try {
+            const parsed = JSON.parse(readFileSync(metaPath, "utf8")) as ChunkMetaFile;
+            if (parsed.totalBytes === totalBytes && parsed.chunkSize === chunkSize && Array.isArray(parsed.completed)) {
+                return new Set(parsed.completed);
+            }
+        } catch {}
+    }
+    return new Set<number>();
+}
+
+function saveChunkMeta(metaPath: string, totalBytes: number, chunkSize: number, completed: Set<number>) {
+    try {
+        const payload: ChunkMetaFile = {
+            totalBytes,
+            chunkSize,
+            completed: Array.from(completed)
+        };
+        writeFileSync(metaPath, JSON.stringify(payload));
+    } catch {}
+}
+
+/**
+ * Multi-connection HTTP Range downloader (IDM-style parallel segments) writing into `.part` + `.part.meta`.
+ */
+async function downloadParallelRanges(
+    directUrl: string,
+    targetPath: string,
+    totalBytes: number,
+    onProgress?: (progress: DownloadProgress) => void,
+    abortSignal?: AbortSignal
+): Promise<{ success: boolean; totalBytes: number; partialBytesCompleted: number }> {
+    const partPath = `${targetPath}.part`;
+    const metaPath = `${partPath}.meta`;
+    const chunkSize = totalBytes > 4 * 1024 * 1024 * 1024 ? 16 * 1024 * 1024 : 8 * 1024 * 1024;
+    const totalChunks = Math.ceil(totalBytes / chunkSize);
+    const concurrency = Math.min(4, totalChunks);
+
+    const completedChunks = loadOrInitChunkMeta(metaPath, partPath, totalBytes, chunkSize);
+    const inFlightBytes = new Map<number, number>();
+    let baseCompletedBytes = 0;
+    for (const idx of completedChunks) {
+        const st = idx * chunkSize;
+        const en = Math.min(totalBytes - 1, (idx + 1) * chunkSize - 1);
+        baseCompletedBytes += (en - st + 1);
+    }
+
+    const fileExists = existsSync(partPath) && completedChunks.size > 0;
+    const fh = await fsOpen(partPath, fileExists ? "r+" : "w");
+
+    let nextChunkIdx = 0;
+    let fatalError: Error | null = null;
+    const activeConns = new Set<HttpStreamResponse>();
+
+    let lastSpeedTime = Date.now();
+    let lastBytesSnapshot = baseCompletedBytes;
+    let currentSpeed = 0;
+    let lastBroadcastTime = 0;
+
+    const getDownloadedNow = () => {
+        let inflight = 0;
+        for (const v of inFlightBytes.values()) inflight += v;
+        return Math.min(totalBytes, baseCompletedBytes + inflight);
+    };
+
+    const emitProgress = (force = false) => {
+        if (!onProgress) return;
+        const now = Date.now();
+        const dlNow = getDownloadedNow();
+        const speedDelta = now - lastSpeedTime;
+        if (speedDelta >= 1000) {
+            const bytesDelta = Math.max(0, dlNow - lastBytesSnapshot);
+            currentSpeed = (bytesDelta / speedDelta) * 1000;
+            lastBytesSnapshot = dlNow;
+            lastSpeedTime = now;
+        }
+        if (force || now - lastBroadcastTime >= 500) {
+            lastBroadcastTime = now;
+            const percent = totalBytes > 0 ? Math.min(100, Math.round((dlNow / totalBytes) * 100)) : 0;
+            const remainingBytes = Math.max(0, totalBytes - dlNow);
+            const etaSeconds = currentSpeed > 0 ? remainingBytes / currentSpeed : 0;
+            onProgress({
+                percent,
+                speed: formatSpeed(currentSpeed),
+                eta: formatEta(etaSeconds),
+                downloadedBytes: dlNow,
+                totalBytes,
+                downloadedStr: formatBytes(dlNow),
+                totalStr: formatBytes(totalBytes)
+            });
+        }
+    };
+
+    const onAbort = () => {
+        for (const c of activeConns) {
+            try { c.destroy(); } catch {}
+        }
+    };
+    abortSignal?.addEventListener("abort", onAbort, { once: true });
+
+    const headersBase = buildDownloadHeaders(directUrl);
+    const FLUSH_THRESHOLD = 1024 * 1024; // 1 MB coalesced pwrite buffer
+
+    const downloadSingleChunk = async (chunkIdx: number) => {
+        const chunkStart = chunkIdx * chunkSize;
+        const chunkEnd = Math.min(totalBytes - 1, (chunkIdx + 1) * chunkSize - 1);
+        const chunkLen = chunkEnd - chunkStart + 1;
+        let writtenInChunk = 0;
+
+        for (let attempt = 1; attempt <= 5; attempt++) {
+            if (abortSignal?.aborted || fatalError) {
+                throw Object.assign(new Error("Download aborted"), { name: "AbortError" });
+            }
+
+            const rangeStart = chunkStart + writtenInChunk;
+            let conn: HttpStreamResponse | null = null;
+            try {
+                conn = await openHttpGetStream(
+                    directUrl,
+                    { ...headersBase, Range: `bytes=${rangeStart}-${chunkEnd}` },
+                    20_000,
+                    abortSignal
+                );
+                activeConns.add(conn);
+
+                if (conn.statusCode !== 206 && !(conn.statusCode === 200 && rangeStart === 0 && totalChunks === 1)) {
+                    throw new Error(`HTTP ${conn.statusCode} on range chunk`);
+                }
+
+                const pendingBufs: Buffer[] = [];
+                let pendingLen = 0;
+
+                const flushPending = async () => {
+                    if (pendingLen === 0) return;
+                    const merged = pendingBufs.length === 1 ? pendingBufs[0] : Buffer.concat(pendingBufs, pendingLen);
+                    pendingBufs.length = 0;
+                    pendingLen = 0;
+                    const remainingCapacity = chunkLen - writtenInChunk;
+                    const toWrite = merged.length > remainingCapacity ? merged.subarray(0, remainingCapacity) : merged;
+                    if (toWrite.length > 0) {
+                        await fh.write(toWrite, 0, toWrite.length, chunkStart + writtenInChunk);
+                        writtenInChunk += toWrite.length;
+                        inFlightBytes.set(chunkIdx, writtenInChunk);
+                        emitProgress();
+                    }
+                };
+
+                for await (const rawChunk of conn.stream) {
+                    if (abortSignal?.aborted || fatalError) {
+                        throw Object.assign(new Error("Download aborted"), { name: "AbortError" });
+                    }
+                    const buf = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(rawChunk);
+                    pendingBufs.push(buf);
+                    pendingLen += buf.length;
+                    if (pendingLen >= FLUSH_THRESHOLD) {
+                        await flushPending();
+                    }
+                    if (writtenInChunk >= chunkLen) break;
+                }
+                await flushPending();
+
+                activeConns.delete(conn);
+                conn.destroy();
+
+                if (writtenInChunk >= chunkLen) {
+                    inFlightBytes.delete(chunkIdx);
+                    completedChunks.add(chunkIdx);
+                    baseCompletedBytes += chunkLen;
+                    saveChunkMeta(metaPath, totalBytes, chunkSize, completedChunks);
+                    emitProgress();
+                    return;
+                }
+                throw new Error(`Short chunk read (${writtenInChunk}/${chunkLen})`);
+            } catch (err: any) {
+                if (conn) {
+                    activeConns.delete(conn);
+                    try { conn.destroy(); } catch {}
+                }
+                if (abortSignal?.aborted || err?.name === "AbortError") throw err;
+                if (attempt >= 5) throw err;
+                await new Promise(r => setTimeout(r, Math.min(3000, attempt * 600)));
+            }
+        }
+    };
+
+    try {
+        await fh.truncate(totalBytes);
+        emitProgress(true);
+
+        const worker = async () => {
+            while (!fatalError && !abortSignal?.aborted) {
+                let targetChunk = -1;
+                while (nextChunkIdx < totalChunks) {
+                    const candidate = nextChunkIdx++;
+                    if (!completedChunks.has(candidate)) {
+                        targetChunk = candidate;
+                        break;
+                    }
+                }
+                if (targetChunk === -1) return;
+                try {
+                    await downloadSingleChunk(targetChunk);
+                } catch (err: any) {
+                    if (!fatalError) fatalError = err;
+                    onAbort();
+                    return;
+                }
+            }
+        };
+
+        await Promise.all(Array.from({ length: concurrency }, () => worker()));
+
+        if (abortSignal?.aborted) {
+            saveChunkMeta(metaPath, totalBytes, chunkSize, completedChunks);
+            throw Object.assign(new Error("Download aborted by user"), { name: "AbortError" });
+        }
+        if (fatalError) {
+            saveChunkMeta(metaPath, totalBytes, chunkSize, completedChunks);
+            throw fatalError;
+        }
+
+        await fh.sync().catch(() => {});
+        await fh.close();
+        try { rmSync(metaPath, { force: true }); } catch {}
+        renameSync(partPath, targetPath);
+
+        if (onProgress) {
+            onProgress({
+                percent: 100,
+                speed: "0 MB/s",
+                eta: "0s",
+                downloadedBytes: totalBytes,
+                totalBytes,
+                downloadedStr: formatBytes(totalBytes),
+                totalStr: formatBytes(totalBytes)
+            });
+        }
+        return { success: true, totalBytes, partialBytesCompleted: totalBytes };
+    } catch (err) {
+        try { await fh.close(); } catch {}
+        throw err;
+    } finally {
+        abortSignal?.removeEventListener("abort", onAbort);
+    }
+}
+
+/**
+ * Downloads a single stream via IPv4 keep-alive with 4 MB write buffer and up to 3 transparent Range retries.
+ */
+async function downloadSequentialWithResume(
+    directUrl: string,
     targetPath: string,
     onProgress?: (progress: DownloadProgress) => void,
     abortSignal?: AbortSignal
-): Promise<{ success: boolean; finalPath: string; totalBytes: number; error?: string }> {
-    ensureDir(dirname(targetPath));
+): Promise<{ success: boolean; totalBytes: number; isHtmlFallback?: boolean; resolvedFallbacks?: DownloadServer[] }> {
+    let totalBytes = 0;
 
-    if (!servers || servers.length === 0) {
-        return { success: false, finalPath: targetPath, totalBytes: 0, error: "No available download servers provided" };
-    }
-
-    let lastError = "Download failed";
-    const serverList: DownloadServer[] = [...servers];
-
-    for (let srvIdx = 0; srvIdx < serverList.length; srvIdx++) {
-        const srv = serverList[srvIdx];
-        const rawUrl = srv.download_url;
-        if (!rawUrl || !rawUrl.startsWith("http")) continue;
-
-        // Check if server URL is an unresolved intermediate landing page
-        if (isIntermediateUrl(rawUrl)) {
-            console.log(`[DOWNLOAD-STREAM] Server [${srvIdx + 1}/${serverList.length}] is an intermediate URL (${rawUrl.substring(0, 60)}...). Resolving directly...`);
-            const resolved = await resolveIntermediateLink(rawUrl);
-            if (resolved.length > 0) {
-                serverList.splice(srvIdx + 1, 0, ...resolved);
-                continue;
-            }
+    for (let attempt = 1; attempt <= 4; attempt++) {
+        if (abortSignal?.aborted) {
+            throw Object.assign(new Error("Download aborted by user"), { name: "AbortError" });
         }
 
-        const directUrl = normalizeDirectStreamUrl(rawUrl);
-        console.log(`[DOWNLOAD-STREAM] Attempting server [${srvIdx + 1}/${serverList.length}]: ${srv.server_name} (${srv.server_type}) -> ${directUrl.substring(0, 70)}...`);
+        let existingBytes = 0;
+        if (existsSync(targetPath)) {
+            existingBytes = statSync(targetPath).size;
+        }
 
+        const headers = buildDownloadHeaders(directUrl);
+        if (existingBytes > 0) {
+            headers["Range"] = `bytes=${existingBytes}-`;
+        }
+
+        let conn: HttpStreamResponse | null = null;
         try {
-            if (abortSignal?.aborted) {
-                return { success: false, finalPath: targetPath, totalBytes: 0, error: "Download aborted by user" };
+            conn = await openHttpGetStream(directUrl, headers, 25_000, abortSignal);
+
+            if (conn.statusCode === 416 && existingBytes > 0) {
+                conn.destroy();
+                return { success: true, totalBytes: existingBytes };
             }
 
-            // Check existing file on disk for resumption
-            let existingBytes = 0;
-            if (existsSync(targetPath)) {
-                existingBytes = statSync(targetPath).size;
+            if (conn.statusCode !== 200 && conn.statusCode !== 206) {
+                const code = conn.statusCode;
+                conn.destroy();
+                throw new Error(`HTTP status ${code}`);
             }
 
-            const headers: Record<string, string> = {
-                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-                "Accept": "*/*",
-            };
-
-            if (directUrl.includes("workers.dev") || directUrl.includes("hubcloud") || directUrl.includes("hubdrive")) {
-                headers["Referer"] = "https://gamerxyt.com/";
-            } else if (directUrl.includes("fast-dl") || directUrl.includes("nexdrive") || directUrl.includes("gdflix")) {
-                headers["Referer"] = "https://vegamoviess.foo/";
-            } else if (directUrl.includes("pixeldrain")) {
-                headers["Referer"] = "https://pixeldrain.com/";
-            }
-
-            if (existingBytes > 0) {
-                headers["Range"] = `bytes=${existingBytes}-`;
-            }
-
-            const res = await fetch(directUrl, {
-                headers,
-                signal: abortSignal,
-                redirect: "follow"
-            });
-
-            // If 416 Range Not Satisfiable, file might already be fully downloaded
-            if (res.status === 416 && existingBytes > 0) {
-                console.log(`[DOWNLOAD-STREAM] Range 416 received: File already fully downloaded (${formatBytes(existingBytes)})`);
-                return { success: true, finalPath: targetPath, totalBytes: existingBytes };
-            }
-
-            if (!res.ok && res.status !== 206 && res.status !== 200) {
-                throw new Error(`HTTP status ${res.status}: ${res.statusText}`);
-            }
-
-            // Check content type - if HTML, it's a captcha or landing page, not the direct stream
-            const contentType = (res.headers.get("content-type") || "").toLowerCase();
-            if (contentType.includes("text/html") && !res.headers.get("content-disposition")) {
+            const contentType = String(conn.headers["content-type"] || "").toLowerCase();
+            if (contentType.includes("text/html") && !conn.headers["content-disposition"]) {
+                conn.destroy();
                 console.warn(`[DOWNLOAD-STREAM] Server returned HTML content-type (${contentType}). Attempting on-the-fly resolution...`);
                 const resolved = await resolveIntermediateLink(directUrl);
                 if (resolved.length > 0) {
-                    serverList.splice(srvIdx + 1, 0, ...resolved);
-                    continue;
+                    return { success: false, totalBytes: 0, isHtmlFallback: true, resolvedFallbacks: resolved };
                 }
                 throw new Error(`Server returned HTML web page instead of media stream`);
             }
 
-            // Calculate total size
-            let totalBytes = 0;
-            const contentRange = res.headers.get("content-range");
-            const contentLength = res.headers.get("content-length");
+            const parsedInfo = parseTotalBytesFromHeaders(conn.headers, existingBytes);
+            if (parsedInfo.totalBytes > 0) totalBytes = parsedInfo.totalBytes;
 
-            if (contentRange) {
-                const totalMatch = contentRange.match(/\/(\d+)/);
-                if (totalMatch) totalBytes = parseInt(totalMatch[1], 10);
-            } else if (contentLength) {
-                totalBytes = existingBytes + parseInt(contentLength, 10);
-            }
-
-            // If file on disk already matches totalBytes and totalBytes > 0
             if (totalBytes > 0 && existingBytes >= totalBytes) {
-                console.log(`[DOWNLOAD-STREAM] Existing file already matches full size: ${formatBytes(totalBytes)}`);
-                return { success: true, finalPath: targetPath, totalBytes };
+                conn.destroy();
+                return { success: true, totalBytes };
             }
 
-            const writeFlag = (res.status === 206 && existingBytes > 0) ? "a" : "w";
+            const writeFlag = (conn.statusCode === 206 && existingBytes > 0) ? "a" : "w";
             let downloadedBytes = writeFlag === "a" ? existingBytes : 0;
 
-            const writeStream = createWriteStream(targetPath, { flags: writeFlag });
+            const writeStream = createWriteStream(targetPath, {
+                flags: writeFlag,
+                highWaterMark: 4 * 1024 * 1024
+            });
 
             let lastSpeedCalcTime = Date.now();
             let bytesSinceLastCalc = 0;
             let currentSpeed = 0;
             let lastBroadcastTime = 0;
 
-            if (!res.body) {
-                throw new Error("Response body is empty");
-            }
-
-            // Convert Web ReadableStream to Node.js Readable stream
-            const nodeReadable = Readable.fromWeb(res.body as any);
-
-            nodeReadable.on("data", (chunk: Buffer) => {
+            conn.stream.on("data", (chunk: Buffer) => {
                 downloadedBytes += chunk.length;
                 bytesSinceLastCalc += chunk.length;
 
@@ -505,17 +936,13 @@ export async function downloadHttpStream(
             });
 
             try {
-                await pipeline(nodeReadable, writeStream, { signal: abortSignal });
+                await pipeline(conn.stream, writeStream, { signal: abortSignal });
             } catch (streamErr: any) {
-                if (abortSignal?.aborted || streamErr?.name === "AbortError") {
-                    try { writeStream.destroy(); } catch {}
-                    try { nodeReadable.destroy(); } catch {}
-                    return { success: false, finalPath: targetPath, totalBytes: 0, error: "Download aborted by user" };
-                }
+                try { writeStream.destroy(); } catch {}
+                try { conn.destroy(); } catch {}
                 throw streamErr;
             }
 
-            // Final progress update
             if (onProgress) {
                 onProgress({
                     percent: 100,
@@ -528,8 +955,165 @@ export async function downloadHttpStream(
                 });
             }
 
-            console.log(`[DOWNLOAD-STREAM] Download completed successfully: ${targetPath} (${formatBytes(downloadedBytes)})`);
-            return { success: true, finalPath: targetPath, totalBytes: downloadedBytes };
+            return { success: true, totalBytes: downloadedBytes };
+        } catch (err: any) {
+            try { conn?.destroy(); } catch {}
+            if (abortSignal?.aborted || err?.name === "AbortError") throw err;
+            const canRetrySameMirror = attempt < 4 && (conn?.headers?.["accept-ranges"] === "bytes" || conn?.statusCode === 206 || /stall|reset|ECONN|ETIMEDOUT|terminated|Short/i.test(err?.message || ""));
+            if (!canRetrySameMirror) throw err;
+            console.warn(`[DOWNLOAD-STREAM] Transient drop on attempt ${attempt}/4 (${err.message}). Resuming cleanly...`);
+            await new Promise(r => setTimeout(r, Math.min(3000, attempt * 750)));
+        }
+    }
+
+    throw new Error("Download stream failed after retries");
+}
+
+/**
+ * Downloads a file via multi-mirror speed probing, IPv4 parallel HTTP Range chunks, and Range resume fallback
+ */
+export async function downloadHttpStream(
+    servers: DownloadServer[],
+    targetPath: string,
+    onProgress?: (progress: DownloadProgress) => void,
+    abortSignal?: AbortSignal
+): Promise<{ success: boolean; finalPath: string; totalBytes: number; error?: string }> {
+    ensureDir(dirname(targetPath));
+
+    if (!servers || servers.length === 0) {
+        return { success: false, finalPath: targetPath, totalBytes: 0, error: "No available download servers provided" };
+    }
+
+    let lastError = "Download failed";
+    const serverList: DownloadServer[] = [];
+    const seenUrls = new Set<string>();
+
+    const enqueueServers = (items: DownloadServer[], insertAt?: number) => {
+        const fresh: DownloadServer[] = [];
+        for (const item of items) {
+            if (!item?.download_url || !item.download_url.startsWith("http")) continue;
+            const norm = normalizeDirectStreamUrl(item.download_url);
+            if (!norm || seenUrls.has(norm)) continue;
+            seenUrls.add(norm);
+            fresh.push({ ...item, download_url: norm });
+        }
+        if (fresh.length === 0) return;
+        if (insertAt !== undefined) {
+            serverList.splice(insertAt, 0, ...fresh);
+        } else {
+            serverList.push(...fresh);
+        }
+    };
+
+    enqueueServers(servers);
+
+    // Resolve any initial intermediate links cleanly before probing direct mirror speeds
+    for (let i = 0; i < serverList.length; i++) {
+        if (abortSignal?.aborted) {
+            return { success: false, finalPath: targetPath, totalBytes: 0, error: "Download aborted by user" };
+        }
+        if (isIntermediateUrl(serverList[i].download_url)) {
+            const rawUrl = serverList[i].download_url;
+            console.log(`[DOWNLOAD-STREAM] Resolving intermediate URL (${rawUrl.substring(0, 60)}...)...`);
+            const resolved = await resolveIntermediateLink(rawUrl);
+            if (resolved.length > 0) {
+                serverList.splice(i, 1);
+                enqueueServers(resolved, i);
+                i--;
+            }
+        }
+    }
+
+    // Probe direct candidate mirrors in parallel so we always pick the fastest working CDN first
+    const directCandidates = serverList.filter(s => !isIntermediateUrl(s.download_url)).slice(0, 6);
+    const probedMap = new Map<string, ProbeResult>();
+    if (directCandidates.length >= 2) {
+        console.log(`[DOWNLOAD-STREAM] Probing ${directCandidates.length} mirrors for fastest throughput...`);
+        const results = await Promise.all(
+            directCandidates.map(s => probeMirrorSpeed(s, s.download_url, abortSignal))
+        );
+        for (const r of results) {
+            probedMap.set(r.directUrl, r);
+            if (!r.error && !r.isHtml) {
+                console.log(`[DOWNLOAD-STREAM]   Mirror "${r.srv.server_name}" -> ${formatSpeed(r.bytesPerSec)} (${r.supportsRange ? "Range OK" : "Single Stream"})`);
+            } else {
+                console.warn(`[DOWNLOAD-STREAM]   Mirror "${r.srv.server_name}" skipped/slow probe: ${r.error}`);
+            }
+        }
+
+        const fastHealthy = results
+            .filter(r => !r.error && !r.isHtml && r.bytesPerSec > 0)
+            .sort((a, b) => b.bytesPerSec - a.bytesPerSec)
+            .map(r => r.srv);
+        const fastSet = new Set(fastHealthy.map(s => s.download_url));
+        const untestedOrFallback = serverList.filter(s => !fastSet.has(s.download_url) && !probedMap.get(s.download_url)?.isHtml && !probedMap.get(s.download_url)?.error);
+        const erroredFallback = serverList.filter(s => Boolean(probedMap.get(s.download_url)?.error) && !probedMap.get(s.download_url)?.isHtml);
+        serverList.length = 0;
+        serverList.push(...fastHealthy, ...untestedOrFallback, ...erroredFallback);
+    }
+
+    for (let srvIdx = 0; srvIdx < serverList.length; srvIdx++) {
+        const srv = serverList[srvIdx];
+        const directUrl = srv.download_url;
+        if (!directUrl || !directUrl.startsWith("http")) continue;
+
+        if (isIntermediateUrl(directUrl)) {
+            const resolved = await resolveIntermediateLink(directUrl);
+            if (resolved.length > 0) {
+                enqueueServers(resolved, srvIdx + 1);
+                continue;
+            }
+        }
+
+        console.log(`[DOWNLOAD-STREAM] Attempting server [${srvIdx + 1}/${serverList.length}]: ${srv.server_name} (${srv.server_type}) -> ${directUrl.substring(0, 70)}...`);
+
+        try {
+            if (abortSignal?.aborted) {
+                return { success: false, finalPath: targetPath, totalBytes: 0, error: "Download aborted by user" };
+            }
+
+            let probe = probedMap.get(directUrl);
+            if (!probe) {
+                probe = await probeMirrorSpeed(srv, directUrl, abortSignal);
+                probedMap.set(directUrl, probe);
+            }
+
+            if (probe.isHtml) {
+                const resolved = await resolveIntermediateLink(directUrl);
+                if (resolved.length > 0) {
+                    enqueueServers(resolved, srvIdx + 1);
+                    continue;
+                }
+                throw new Error(probe.error || "Server returned HTML page");
+            }
+
+            const existingSequentialBytes = existsSync(targetPath) ? statSync(targetPath).size : 0;
+            if (probe.totalBytes > 0 && existingSequentialBytes >= probe.totalBytes) {
+                console.log(`[DOWNLOAD-STREAM] File already complete on disk: ${formatBytes(probe.totalBytes)}`);
+                return { success: true, finalPath: targetPath, totalBytes: probe.totalBytes };
+            }
+
+            // Use 4-connection parallel HTTP Range downloader for files >= 16 MB unless continuing a legacy non-.part file
+            const canUseParallelRanges =
+                !probe.error &&
+                probe.supportsRange &&
+                probe.totalBytes >= 16 * 1024 * 1024 &&
+                existingSequentialBytes === 0;
+
+            if (canUseParallelRanges) {
+                console.log(`[DOWNLOAD-STREAM] Using 4-connection parallel Range engine (${formatBytes(probe.totalBytes)})`);
+                const parallelRes = await downloadParallelRanges(directUrl, targetPath, probe.totalBytes, onProgress, abortSignal);
+                console.log(`[DOWNLOAD-STREAM] Parallel download completed: ${targetPath} (${formatBytes(parallelRes.totalBytes)})`);
+                return { success: true, finalPath: targetPath, totalBytes: parallelRes.totalBytes };
+            }
+
+            const seqRes = await downloadSequentialWithResume(directUrl, targetPath, onProgress, abortSignal);
+            if (seqRes.isHtmlFallback && seqRes.resolvedFallbacks) {
+                enqueueServers(seqRes.resolvedFallbacks, srvIdx + 1);
+                continue;
+            }
+            console.log(`[DOWNLOAD-STREAM] Download completed successfully: ${targetPath} (${formatBytes(seqRes.totalBytes)})`);
+            return { success: true, finalPath: targetPath, totalBytes: seqRes.totalBytes };
 
         } catch (err: any) {
             if (abortSignal?.aborted || err?.name === "AbortError") {

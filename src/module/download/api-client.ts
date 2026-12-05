@@ -595,11 +595,19 @@ export function sortServersByPriority(servers: DownloadServer[]): DownloadServer
         const type = (srv.server_type || "").toLowerCase();
         const url = (srv.download_url || "").toLowerCase();
 
-        if (url.includes("googleusercontent.com") || url.includes("googleapis.com")) score += 120;
-        if (url.includes("r2.cloudflarestorage.com") || url.includes("r2.dev") || url.includes("workers.dev")) score += 110;
+        if (url.includes("googleusercontent.com") || url.includes("googleapis.com")) score += 130;
+        if (url.includes("r2.cloudflarestorage.com") || url.includes("r2.dev")) score += 110;
+        else if (url.includes("workers.dev")) score += url.includes("?id=") ? 45 : 85;
         if (url.includes("cdn.cocktail.beer") || url.includes("cdn.bunker.monster") || url.includes("cdn.pongala.life")) score += 90;
-        if (name.includes("fsl") || type.includes("fast cdn")) score += 80;
-        if (name.includes("10gbps") || type.includes("10gbps")) score += 75;
+
+        if (name.includes("fslv2")) score += 110;
+        else if (name.includes("fsl")) score += 45;
+        else if (type.includes("fast cdn")) score += 50;
+
+        if (url.includes("t3apac") || url.includes("apac")) score += 25;
+        else if (url.includes("t3weur") || url.includes("t3bweur") || url.includes("t3wnam")) score -= 25;
+
+        if (name.includes("10gbps") || type.includes("10gbps")) score += 35;
         if (url.includes("pixeldrain")) score += 60;
         if (url.includes("hubcdn") || url.includes("fuckingfast")) score += 40;
         if (url.includes("hubcloud")) score += 30;
