@@ -84,7 +84,7 @@ function handleAuthExpired() {
     }, 800);
 }
 
-// Global fetch interceptor to catch any unhandled 401s across the application
+// Global fetch interceptor to catch any unhandled 401s and guard non-JSON error responses across the app
 const originalWindowFetch = window.fetch;
 window.fetch = async function(...args) {
     const res = await originalWindowFetch.apply(this, args);
@@ -95,8 +95,29 @@ window.fetch = async function(...args) {
             handleAuthExpired();
         }
     }
+    if (res && typeof res.json === 'function') {
+        res.json = async function() {
+            const text = await res.text();
+            if (!text || !text.trim()) {
+                return res.ok ? {} : { success: false, error: `Empty response (HTTP ${res.status || 500})` };
+            }
+            try {
+                return JSON.parse(text);
+            } catch {
+                const status = res.status || 500;
+                const msg = (status === 502 || status === 504)
+                    ? `Server temporarily unreachable (HTTP ${status}). Please retry.`
+                    : `Server returned non-JSON response (HTTP ${status})`;
+                return { success: false, error: msg };
+            }
+        };
+    }
     return res;
 };
+
+window.addEventListener('unhandledrejection', (event) => {
+    console.error('[APP] Unhandled promise rejection:', event.reason);
+});
 
 async function safeApiFetch(url, options = {}) {
     try {
@@ -3235,9 +3256,11 @@ async function loadAdminUsers() {
     if (!tableBody) return;
 
     try {
-        const res = await fetch('/api/admin/users', { credentials: 'include' });
-        const data = await res.json();
-        adminUsersList = data.users || [];
+        const data = await safeApiFetch('/api/admin/users');
+        if (!data.users) {
+            throw new Error(data.error || 'Failed to fetch user list');
+        }
+        adminUsersList = data.users;
         if (adminUsersList.length === 0) {
             tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color: var(--text-muted); padding: 24px;">No registered users found</td></tr>`;
             return;
@@ -3285,12 +3308,11 @@ async function loadAdminUsers() {
 async function openEditUserModal(userId) {
     let user = adminUsersList.find(u => String(u.id) === String(userId));
     if (!user) {
-        try {
-            const res = await fetch('/api/admin/users', { credentials: 'include' });
-            const data = await res.json();
-            adminUsersList = data.users || [];
+        const data = await safeApiFetch('/api/admin/users');
+        if (data.users) {
+            adminUsersList = data.users;
             user = adminUsersList.find(u => String(u.id) === String(userId));
-        } catch (e) {}
+        }
     }
     if (!user) {
         showToast('User not found', 'error');
@@ -3395,13 +3417,10 @@ async function saveEditUser(e, userId) {
         const payload = { name, email, role };
         if (password) payload.password = password;
 
-        const res = await fetch(`/api/admin/users/${id}`, {
+        const data = await safeApiFetch(`/api/admin/users/${id}`, {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
             body: JSON.stringify(payload)
         });
-        const data = await res.json();
         if (data.success) {
             showToast('User updated successfully', 'success');
             document.getElementById('editUserModalBackdrop')?.remove();
@@ -3441,13 +3460,10 @@ async function addAdminUser() {
     }
 
     try {
-        const res = await fetch('/api/admin/users', {
+        const data = await safeApiFetch('/api/admin/users', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
             body: JSON.stringify({ name, email, password, role })
         });
-        const data = await res.json();
         if (data.success) {
             showToast(`User ${name} created (${role})`, 'success');
             document.getElementById('adminNewName').value = '';
@@ -3471,11 +3487,9 @@ async function deleteAdminUser(id) {
     });
     if (!confirmed) return;
     try {
-        const res = await fetch(`/api/admin/users/${id}`, {
-            method: 'DELETE',
-            credentials: 'include'
+        const data = await safeApiFetch(`/api/admin/users/${id}`, {
+            method: 'DELETE'
         });
-        const data = await res.json();
         if (data.success) {
             showToast('User deleted', 'success');
             loadAdminUsers();
@@ -3483,7 +3497,7 @@ async function deleteAdminUser(id) {
             showToast(data.error || 'Failed to delete user', 'error');
         }
     } catch (err) {
-        showToast(err.message, 'error');
+        showToast(err.message || 'Failed to delete user', 'error');
     }
 }
 

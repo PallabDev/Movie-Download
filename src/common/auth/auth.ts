@@ -138,7 +138,40 @@ export async function updateUser(
 }
 
 export async function deleteUser(id: number) {
-    return db.delete(schema.users).where(eq(schema.users.id, id));
+    return db.transaction(async (tx) => {
+        const [existing] = await tx
+            .select({ id: schema.users.id, role: schema.users.role })
+            .from(schema.users)
+            .where(eq(schema.users.id, id))
+            .limit(1);
+
+        if (!existing) {
+            throw new Error("User not found");
+        }
+
+        if (existing.role === "admin") {
+            const admins = await tx
+                .select({ id: schema.users.id })
+                .from(schema.users)
+                .where(eq(schema.users.role, "admin"));
+            if (admins.length <= 1) {
+                throw new Error("Cannot delete the last admin account");
+            }
+        }
+
+        // Preserve download records while detaching foreign key before removing the user row
+        await tx
+            .update(schema.downloads)
+            .set({ requestedBy: null })
+            .where(eq(schema.downloads.requestedBy, id));
+
+        const deleted = await tx
+            .delete(schema.users)
+            .where(eq(schema.users.id, id))
+            .returning({ id: schema.users.id, email: schema.users.email, name: schema.users.name });
+
+        return deleted[0] || null;
+    });
 }
 
 // Middleware helper: extract user from cookie/header

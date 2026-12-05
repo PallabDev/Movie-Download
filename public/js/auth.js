@@ -2,6 +2,18 @@
  * CineGrab / TeleMedia - Authentication Form Handler
  */
 
+async function safeParseAuthJson(response) {
+    const text = await response.text();
+    try {
+        return JSON.parse(text);
+    } catch {
+        return {
+            success: false,
+            error: response.ok ? 'Unexpected server response' : `Server error (HTTP ${response.status})`
+        };
+    }
+}
+
 async function handleAuthLogin(event) {
     event.preventDefault();
     const errorEl = document.getElementById('authError');
@@ -22,7 +34,7 @@ async function handleAuthLogin(event) {
             body: JSON.stringify({ email, password })
         });
 
-        const data = await response.json();
+        const data = await safeParseAuthJson(response);
         if (data.success) {
             const params = new URLSearchParams(window.location.search);
             const rawRedirect = params.get('redirect') || '';
@@ -68,7 +80,7 @@ async function handleAuthRegister(event) {
             body: JSON.stringify({ name, email, password })
         });
 
-        const data = await response.json();
+        const data = await safeParseAuthJson(response);
         if (data.success) {
             const params = new URLSearchParams(window.location.search);
             const rawRedirect = params.get('redirect') || '';

@@ -170,16 +170,25 @@ app.post("/api/auth/refresh", async (req, res) => {
 });
 
 app.get("/api/auth/me", requireAuth, async (req: any, res) => {
-    const { getUserById } = await import("../../common/auth/auth.js");
-    const user = await getUserById(req.user.userId);
-    res.json({ user });
+    try {
+        const { getUserById } = await import("../../common/auth/auth.js");
+        const user = await getUserById(req.user.userId);
+        if (!user) return res.status(404).json({ error: "User not found" });
+        res.json({ user });
+    } catch (err: any) {
+        res.status(500).json({ error: err.message || "Failed to fetch profile" });
+    }
 });
 
 // ─── ADMIN ROUTES ───
 
 app.get("/api/admin/users", requireAdmin, async (_req, res) => {
-    const users = await getAllUsers();
-    res.json({ users });
+    try {
+        const users = await getAllUsers();
+        res.json({ users });
+    } catch (err: any) {
+        res.status(500).json({ error: err.message || "Failed to load users" });
+    }
 });
 
 app.post("/api/admin/users", requireAdmin, async (req, res) => {
@@ -209,13 +218,20 @@ app.put("/api/admin/users/:id", requireAdmin, async (req, res) => {
 });
 
 app.delete("/api/admin/users/:id", requireAdmin, async (req: any, res) => {
-    const id = Number(req.params.id);
-    if (!id || isNaN(id)) return res.status(400).json({ error: "Invalid user ID" });
-    if (req.user?.userId === id) {
-        return res.status(400).json({ error: "You cannot delete your own account" });
+    try {
+        const id = Number(req.params.id);
+        if (!id || isNaN(id)) return res.status(400).json({ error: "Invalid user ID" });
+        if (req.user?.userId === id) {
+            return res.status(400).json({ error: "You cannot delete your own account" });
+        }
+        await deleteUser(id);
+        res.json({ success: true });
+    } catch (err: any) {
+        console.error("[ADMIN] Delete user error:", err?.message || err);
+        const msg = err?.message || "Failed to delete user";
+        const status = /not found/i.test(msg) ? 404 : /last admin/i.test(msg) ? 400 : 500;
+        res.status(status).json({ success: false, error: msg });
     }
-    await deleteUser(id);
-    res.json({ success: true });
 });
 
 // ─── ADMIN SCRAPER SOURCES MANAGEMENT ───
@@ -866,14 +882,18 @@ app.get("/api/admin/library-deletions", requireAdmin, async (_req, res) => {
 });
 
 app.get("/api/admin/library-deletions/scheduled", requireAdmin, async (_req, res) => {
-    const activeBatches = Array.from(scheduledLibraryDeletionBatches.values()).map((b) => ({
-        batchId: b.batchId,
-        executeAtMs: b.executeAtMs,
-        remainingMs: Math.max(0, b.executeAtMs - Date.now()),
-        totalSizeBytes: b.totalSizeBytes,
-        items: b.itemsSummary,
-    }));
-    res.json({ success: true, activeBatches });
+    try {
+        const activeBatches = Array.from(scheduledLibraryDeletionBatches.values()).map((b) => ({
+            batchId: b.batchId,
+            executeAtMs: b.executeAtMs,
+            remainingMs: Math.max(0, b.executeAtMs - Date.now()),
+            totalSizeBytes: b.totalSizeBytes,
+            items: b.itemsSummary,
+        }));
+        res.json({ success: true, activeBatches });
+    } catch (err: any) {
+        res.status(500).json({ success: false, error: err.message });
+    }
 });
 
 app.post("/api/admin/library-deletions/approve", requireAdmin, async (req: any, res) => {
@@ -1214,79 +1234,95 @@ app.get("/api/bot/status", requireMod, (_req, res) => {
 });
 
 app.post("/api/bot/reconnect", requireMod, async (_req, res) => {
-    if (isBotConnecting()) return res.status(400).json({ error: "Already connecting" });
-    if (isBotConnected()) return res.json({ success: true, message: "Already connected", connected: true });
+    try {
+        if (isBotConnecting()) return res.status(400).json({ error: "Already connecting" });
+        if (isBotConnected()) return res.json({ success: true, message: "Already connected", connected: true });
 
-    // Try session reconnect first
-    const reconnected = await ensureBotConnected();
-    if (reconnected) {
-        return res.json({ success: true, message: "Reconnected successfully", connected: true });
-    }
+        // Try session reconnect first
+        const reconnected = await ensureBotConnected();
+        if (reconnected) {
+            return res.json({ success: true, message: "Reconnected successfully", connected: true });
+        }
 
-    // If session reconnect failed, launch web auth flow
-    startWebAuth().catch((err) => console.error("[BOT RECONNECT] Auth error:", err));
+        // If session reconnect failed, launch web auth flow
+        startWebAuth().catch((err) => console.error("[BOT RECONNECT] Auth error:", err));
 
-    // Wait briefly to see if auth step transitions
-    for (let i = 0; i < 6; i++) {
-        await new Promise(r => setTimeout(r, 500));
-        if (isBotConnected()) {
-            return res.json({ success: true, connected: true, message: "Connected successfully" });
+        // Wait briefly to see if auth step transitions
+        for (let i = 0; i < 6; i++) {
+            await new Promise(r => setTimeout(r, 500));
+            if (isBotConnected()) {
+                return res.json({ success: true, connected: true, message: "Connected successfully" });
+            }
+            const state = getAuthState();
+            if (state.step !== "idle" && state.step !== "authenticating") {
+                return res.json({ success: isBotConnected(), connected: isBotConnected(), step: state.step, error: state.error });
+            }
         }
         const state = getAuthState();
-        if (state.step !== "idle" && state.step !== "authenticating") {
-            return res.json({ success: isBotConnected(), connected: isBotConnected(), step: state.step, error: state.error });
-        }
+        return res.json({ success: isBotConnected(), connected: isBotConnected(), step: state.step, error: state.error });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Bot reconnect failed" });
     }
-    const state = getAuthState();
-    return res.json({ success: isBotConnected(), connected: isBotConnected(), step: state.step, error: state.error });
 });
 
 app.post("/api/bot/auth/phone", requireMod, async (req, res) => {
-    const { phone } = req.body;
-    if (!phone) return res.status(400).json({ error: "Phone number required" });
-    const result = submitPhone(phone);
-    if (!result.ok) return res.status(400).json({ error: result.error });
-    for (let i = 0; i < 10; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        const state = getAuthState();
-        if (state.step !== "authenticating") {
-            return res.json({ success: true, step: state.step, error: state.error });
+    try {
+        const { phone } = req.body;
+        if (!phone) return res.status(400).json({ error: "Phone number required" });
+        const result = submitPhone(phone);
+        if (!result.ok) return res.status(400).json({ error: result.error });
+        for (let i = 0; i < 10; i++) {
+            await new Promise(r => setTimeout(r, 1000));
+            const state = getAuthState();
+            if (state.step !== "authenticating") {
+                return res.json({ success: true, step: state.step, error: state.error });
+            }
         }
+        const state = getAuthState();
+        return res.json({ success: true, step: state.step, error: state.error });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Phone auth failed" });
     }
-    const state = getAuthState();
-    return res.json({ success: true, step: state.step, error: state.error });
 });
 
 app.post("/api/bot/auth/code", requireMod, async (req, res) => {
-    const { code } = req.body;
-    if (!code) return res.status(400).json({ error: "Code required" });
-    const result = submitCode(code);
-    if (!result.ok) return res.status(400).json({ error: result.error });
-    for (let i = 0; i < 10; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        const state = getAuthState();
-        if (state.step !== "authenticating") {
-            return res.json({ success: true, step: state.step, error: state.error });
+    try {
+        const { code } = req.body;
+        if (!code) return res.status(400).json({ error: "Code required" });
+        const result = submitCode(code);
+        if (!result.ok) return res.status(400).json({ error: result.error });
+        for (let i = 0; i < 10; i++) {
+            await new Promise(r => setTimeout(r, 1000));
+            const state = getAuthState();
+            if (state.step !== "authenticating") {
+                return res.json({ success: true, step: state.step, error: state.error });
+            }
         }
+        const state = getAuthState();
+        return res.json({ success: true, step: state.step, error: state.error });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Code verification failed" });
     }
-    const state = getAuthState();
-    return res.json({ success: true, step: state.step, error: state.error });
 });
 
 app.post("/api/bot/auth/password", requireMod, async (req, res) => {
-    const { password } = req.body;
-    if (!password) return res.status(400).json({ error: "Password required" });
-    const result = submitPassword(password);
-    if (!result.ok) return res.status(400).json({ error: result.error });
-    for (let i = 0; i < 15; i++) {
-        await new Promise(r => setTimeout(r, 1000));
-        const state = getAuthState();
-        if (state.step !== "authenticating") {
-            return res.json({ success: true, step: state.step, error: state.error });
+    try {
+        const { password } = req.body;
+        if (!password) return res.status(400).json({ error: "Password required" });
+        const result = submitPassword(password);
+        if (!result.ok) return res.status(400).json({ error: result.error });
+        for (let i = 0; i < 15; i++) {
+            await new Promise(r => setTimeout(r, 1000));
+            const state = getAuthState();
+            if (state.step !== "authenticating") {
+                return res.json({ success: true, step: state.step, error: state.error });
+            }
         }
+        const state = getAuthState();
+        return res.json({ success: true, step: state.step, error: state.error });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Password verification failed" });
     }
-    const state = getAuthState();
-    return res.json({ success: true, step: state.step, error: state.error });
 });
 
 app.get("/api/bot/auth/status", requireMod, (_req, res) => {
@@ -2019,47 +2055,51 @@ app.post("/api/media/details", requireMod, async (req: any, res) => {
 });
 
 app.post("/api/media/validate-formats", requireMod, async (req: any, res) => {
-    const { targetUrl, formats } = req.body;
-    if (!targetUrl || !Array.isArray(formats) || formats.length === 0) {
-        return res.json({ success: true, statuses: {} });
-    }
-
-    const statuses: Record<string, { isBroken: boolean; aliveCount: number; error?: string }> = {};
-
-    await Promise.all(formats.map(async (f: any) => {
-        const key = f.qualityKey || f.linkUrl;
-        if (!key) return;
-        try {
-            const resolved = await resolveSpecificFormatLink(targetUrl, f.qualityKey, f.linkUrl);
-            statuses[key] = {
-                isBroken: !resolved.servers || resolved.servers.length === 0,
-                aliveCount: resolved.servers ? resolved.servers.length : 0
-            };
-        } catch (err: any) {
-            statuses[key] = {
-                isBroken: true,
-                aliveCount: 0,
-                error: err.message
-            };
+    try {
+        const { targetUrl, formats } = req.body || {};
+        if (!targetUrl || !Array.isArray(formats) || formats.length === 0) {
+            return res.json({ success: true, statuses: {} });
         }
-    }));
 
-    let suggestedWorkingKey: string | null = null;
-    const working = formats.filter((f: any) => {
-        const key = f.qualityKey || f.linkUrl;
-        return statuses[key] && !statuses[key].isBroken;
-    });
+        const statuses: Record<string, { isBroken: boolean; aliveCount: number; error?: string }> = {};
 
-    if (working.length > 0) {
-        const pref1080 = working.find((f: any) => /1080p/i.test(f.label || f.resolution || ""));
-        if (pref1080) {
-            suggestedWorkingKey = pref1080.qualityKey || pref1080.linkUrl;
-        } else {
-            suggestedWorkingKey = working[0].qualityKey || working[0].linkUrl;
+        await Promise.all(formats.map(async (f: any) => {
+            const key = f.qualityKey || f.linkUrl;
+            if (!key) return;
+            try {
+                const resolved = await resolveSpecificFormatLink(targetUrl, f.qualityKey, f.linkUrl);
+                statuses[key] = {
+                    isBroken: !resolved.servers || resolved.servers.length === 0,
+                    aliveCount: resolved.servers ? resolved.servers.length : 0
+                };
+            } catch (err: any) {
+                statuses[key] = {
+                    isBroken: true,
+                    aliveCount: 0,
+                    error: err.message
+                };
+            }
+        }));
+
+        let suggestedWorkingKey: string | null = null;
+        const working = formats.filter((f: any) => {
+            const key = f.qualityKey || f.linkUrl;
+            return statuses[key] && !statuses[key].isBroken;
+        });
+
+        if (working.length > 0) {
+            const pref1080 = working.find((f: any) => /1080p/i.test(f.label || f.resolution || ""));
+            if (pref1080) {
+                suggestedWorkingKey = pref1080.qualityKey || pref1080.linkUrl;
+            } else {
+                suggestedWorkingKey = working[0].qualityKey || working[0].linkUrl;
+            }
         }
-    }
 
-    return res.json({ success: true, statuses, suggestedWorkingKey });
+        return res.json({ success: true, statuses, suggestedWorkingKey });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Failed to validate formats" });
+    }
 });
 
 // ─── SPECIFIC FORMAT / EPISODE DOWNLOAD ───
@@ -2399,23 +2439,27 @@ app.post("/api/download-specific", requireMod, async (req: any, res) => {
 // ─── DOWNLOAD LINK & STAGE INSPECTOR ───
 
 app.get("/api/download/inspect/:requestId", requireMod, async (req: any, res) => {
-    const { requestId } = req.params;
-    const trace = downloadTraceLogs.get(requestId);
-    const [row] = await db.select().from(schema.downloads).where(eq(schema.downloads.requestId, requestId)).limit(1);
-    if (!row && !trace) {
-        return res.status(404).json({ success: false, error: "Download record not found" });
+    try {
+        const { requestId } = req.params;
+        const trace = downloadTraceLogs.get(requestId);
+        const [row] = await db.select().from(schema.downloads).where(eq(schema.downloads.requestId, requestId)).limit(1);
+        if (!row && !trace) {
+            return res.status(404).json({ success: false, error: "Download record not found" });
+        }
+        return res.json({
+            success: true,
+            requestId,
+            download: row || null,
+            trace: trace || null
+        });
+    } catch (err: any) {
+        return res.status(500).json({ success: false, error: err.message || "Failed to inspect download" });
     }
-    return res.json({
-        success: true,
-        requestId,
-        download: row || null,
-        trace: trace || null
-    });
 });
 
 // ─── SELECT & DOWNLOAD ───
 
-app.post("/api/select", requireMod, async (req: any, res) => {
+app.post(["/api/select", "/api/download"], requireMod, async (req: any, res) => {
     const { searchId, optionIndex, targetUrl, buttonText, type } = req.body;
     let chosenUrl = targetUrl;
     let chosenTitle = "Media";
@@ -2621,10 +2665,7 @@ app.post("/api/select", requireMod, async (req: any, res) => {
     }
 });
 
-// Direct Download Endpoint
-app.post("/api/download", requireMod, async (req: any, res) => {
-    return app._router.handle(Object.assign(req, { url: "/api/select" }), res);
-});
+// Alias /api/download is handled directly by ["/api/select", "/api/download"] above
 
 // ─── SERIES BULK DOWNLOAD ───
 
@@ -3393,14 +3434,18 @@ app.delete("/api/requested-media/:id", requireMod, async (req: any, res) => {
 // ─── JELLYFIN API ───
 
 app.get("/api/jellyfin/stats", requireAuth, async (_req, res) => {
-    const stats = await getLibraryStats();
-    const diag = getJellyfinDiagnostics();
-    res.json({
-        ...stats,
-        configured: diag.configured,
-        connected: diag.connected,
-        error: diag.error || null,
-    });
+    try {
+        const stats = await getLibraryStats();
+        const diag = getJellyfinDiagnostics();
+        res.json({
+            ...stats,
+            configured: diag.configured,
+            connected: diag.connected,
+            error: diag.error || null,
+        });
+    } catch (err: any) {
+        res.status(500).json({ error: err.message || "Failed to fetch Jellyfin stats", connected: false });
+    }
 });
 
 app.get("/api/jellyfin/movies", requireAuth, async (_req, res) => {
@@ -3491,14 +3536,18 @@ app.get("/api/jellyfin/image/:id", async (req, res) => {
 });
 
 app.get("/api/jellyfin/check", requireAuth, async (req, res) => {
-    const title = req.query.title as string;
-    const year = req.query.year as string;
-    const type = (req.query.type as string) || "movie";
-    if (!title) return res.status(400).json({ error: "Title required" });
-    if (type === "series") {
-        res.json(await checkSeriesExists(title));
-    } else {
-        res.json(await checkMovieExists(title, year));
+    try {
+        const title = req.query.title as string;
+        const year = req.query.year as string;
+        const type = (req.query.type as string) || "movie";
+        if (!title) return res.status(400).json({ error: "Title required" });
+        if (type === "series") {
+            res.json(await checkSeriesExists(title));
+        } else {
+            res.json(await checkMovieExists(title, year));
+        }
+    } catch (err: any) {
+        res.status(500).json({ exists: false, error: err.message || "Jellyfin check failed" });
     }
 });
 
@@ -3658,98 +3707,125 @@ const pageRoutes = [
 app.get(["/telegram", "/bot"], (req, res) => res.redirect("/"));
 
 app.get(pageRoutes, async (req, res) => {
-    const user = await extractUserAsync(req, res);
-    if (!user) {
-        res.clearCookie("token", { path: "/" });
-        return res.redirect("/login");
-    }
-
-    const role = user.role || "user";
-    const path = req.path.toLowerCase();
-
-    // 1. Regular 'user' role is strictly restricted to Jellyfin
-    if (role === "user") {
-        if (!path.startsWith("/jellyfin")) {
-            return res.redirect("/jellyfin");
+    try {
+        const user = await extractUserAsync(req, res);
+        if (!user) {
+            res.clearCookie("token", { path: "/" });
+            return res.redirect("/login");
         }
-        return res.send(getDashboardPage(user, "jellyfin"));
-    }
 
-    // 2. 'mod' role is restricted from user management and admin cleanup pages
-    if (role === "mod") {
-        if (path.startsWith("/user") || path.startsWith("/users") || path.startsWith("/admin") || path.startsWith("/cleanup") || path.startsWith("/mod-removals")) {
-            return res.redirect("/");
+        const role = user.role || "user";
+        const path = req.path.toLowerCase();
+
+        // 1. Regular 'user' role is strictly restricted to Jellyfin
+        if (role === "user") {
+            if (!path.startsWith("/jellyfin")) {
+                return res.redirect("/jellyfin");
+            }
+            return res.send(getDashboardPage(user, "jellyfin"));
         }
-    }
 
-    // 3. Resolve initial view for mod and admin (Default: unified Media Catalog)
-    let initialView = "releases";
-    if (path.startsWith("/download/select") || path.startsWith("/download-picker")) initialView = "download-picker";
-    else if (path.startsWith("/releases") || path.startsWith("/new-releases") || path.startsWith("/ott")) initialView = "releases";
-    else if (path.startsWith("/trending")) initialView = "trending";
-    else if (path.startsWith("/popular")) initialView = "popular";
-    else if (path.startsWith("/download") || path.startsWith("/downlaod")) initialView = "downloads";
-    else if (path.startsWith("/request")) initialView = "requested";
-    else if (path.startsWith("/jellyfin")) initialView = "jellyfin";
-    else if (path.startsWith("/media")) initialView = "media";
-    else if (path.startsWith("/optimizer") || path.startsWith("/optimise")) initialView = "optimizer";
-    else if (path.startsWith("/cleanup")) {
-        if (role === "admin") initialView = "cleanup";
-        else initialView = "releases";
-    }
-    else if (path.startsWith("/mod-removals")) {
-        if (role === "admin") initialView = "mod-removals";
-        else initialView = "releases";
-    }
-    else if (path.startsWith("/user") || path.startsWith("/admin")) {
-        if (role === "admin") initialView = "admin";
-        else initialView = "releases";
-    }
-    else if (path === "/ai" || path === "/chat") initialView = "chat";
-    else initialView = "releases";
+        // 2. 'mod' role is restricted from user management and admin cleanup pages
+        if (role === "mod") {
+            if (path.startsWith("/user") || path.startsWith("/users") || path.startsWith("/admin") || path.startsWith("/cleanup") || path.startsWith("/mod-removals")) {
+                return res.redirect("/");
+            }
+        }
 
-    res.send(getDashboardPage(user, initialView));
+        // 3. Resolve initial view for mod and admin (Default: unified Media Catalog)
+        let initialView = "releases";
+        if (path.startsWith("/download/select") || path.startsWith("/download-picker")) initialView = "download-picker";
+        else if (path.startsWith("/releases") || path.startsWith("/new-releases") || path.startsWith("/ott")) initialView = "releases";
+        else if (path.startsWith("/trending")) initialView = "trending";
+        else if (path.startsWith("/popular")) initialView = "popular";
+        else if (path.startsWith("/download") || path.startsWith("/downlaod")) initialView = "downloads";
+        else if (path.startsWith("/request")) initialView = "requested";
+        else if (path.startsWith("/jellyfin")) initialView = "jellyfin";
+        else if (path.startsWith("/media")) initialView = "media";
+        else if (path.startsWith("/optimizer") || path.startsWith("/optimise")) initialView = "optimizer";
+        else if (path.startsWith("/cleanup")) {
+            if (role === "admin") initialView = "cleanup";
+            else initialView = "releases";
+        }
+        else if (path.startsWith("/mod-removals")) {
+            if (role === "admin") initialView = "mod-removals";
+            else initialView = "releases";
+        }
+        else if (path.startsWith("/user") || path.startsWith("/admin")) {
+            if (role === "admin") initialView = "admin";
+            else initialView = "releases";
+        }
+        else if (path === "/ai" || path === "/chat") initialView = "chat";
+        else initialView = "releases";
+
+        res.send(getDashboardPage(user, initialView));
+    } catch (err: any) {
+        console.error("[WEB] Page render error:", err?.message || err);
+        res.status(500).send("Temporary server error. Please refresh.");
+    }
 });
 
 app.get("/removal-list/:token", async (req, res) => {
-    const user = await extractUserAsync(req, res);
-    if (!user) {
-        res.clearCookie("token", { path: "/" });
-        return res.redirect(`/login?redirect=${encodeURIComponent(req.originalUrl)}`);
-    }
+    try {
+        const user = await extractUserAsync(req, res);
+        if (!user) {
+            res.clearCookie("token", { path: "/" });
+            return res.redirect(`/login?redirect=${encodeURIComponent(req.originalUrl)}`);
+        }
 
-    if (user.role !== "mod" && user.role !== "admin") {
-        return res.redirect("/jellyfin");
-    }
+        if (user.role !== "mod" && user.role !== "admin") {
+            return res.redirect("/jellyfin");
+        }
 
-    const share = await getValidRemovalShareByToken(req.params.token);
-    res.send(getSharedRemovalPage(user, share, req.params.token));
+        const share = await getValidRemovalShareByToken(req.params.token);
+        res.send(getSharedRemovalPage(user, share, req.params.token));
+    } catch (err: any) {
+        console.error("[WEB] Removal share page error:", err?.message || err);
+        res.status(500).send("Unable to load shared removal page. Please refresh.");
+    }
 });
 
 app.get("/login", async (req, res) => {
-    if (await extractUserAsync(req, res)) {
-        return res.redirect(sanitizeInternalRedirect(req.query.redirect));
+    try {
+        if (await extractUserAsync(req, res)) {
+            return res.redirect(sanitizeInternalRedirect(req.query.redirect));
+        }
+        res.send(getLoginPage());
+    } catch (err: any) {
+        console.error("[WEB] Login page error:", err?.message || err);
+        res.send(getLoginPage());
     }
-    res.send(getLoginPage());
 });
 
 app.get("/register", async (req, res) => {
-    if (await extractUserAsync(req, res)) return res.redirect("/");
-    const existingUsers = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
-    if (existingUsers.length > 0) {
-        return res.redirect("/login");
+    try {
+        if (await extractUserAsync(req, res)) return res.redirect("/");
+        const existingUsers = await db.select({ id: schema.users.id }).from(schema.users).limit(1);
+        if (existingUsers.length > 0) {
+            return res.redirect("/login");
+        }
+        res.send(getRegisterPage());
+    } catch (err: any) {
+        console.error("[WEB] Register page error:", err?.message || err);
+        res.redirect("/login");
     }
-    res.send(getRegisterPage());
+});
+
+app.use("/api", (_req, res) => {
+    res.status(404).json({ success: false, error: "API endpoint not found" });
 });
 
 app.use((err: any, req: express.Request, res: express.Response, next: express.NextFunction) => {
     if (res.headersSent) return next(err);
-    const status = typeof err?.status === "number" ? err.status : (typeof err?.statusCode === "number" ? err.statusCode : 400);
+    const status = typeof err?.status === "number" ? err.status : (typeof err?.statusCode === "number" ? err.statusCode : 500);
     if (err?.type === "entity.parse.failed" || err?.type === "request.aborted" || err instanceof SyntaxError) {
-        return res.status(400).json({ error: "Invalid or truncated request body" });
+        return res.status(400).json({ success: false, error: "Invalid or truncated request body" });
     }
     console.error(`[WEB] Request error on ${req.method} ${req.originalUrl}:`, err?.message || err);
-    res.status(status >= 400 && status < 600 ? status : 500).json({ error: err?.message || "Internal server error" });
+    if (req.originalUrl.startsWith("/api")) {
+        return res.status(status >= 400 && status < 600 ? status : 500).json({ success: false, error: err?.message || "Internal server error" });
+    }
+    res.status(status >= 400 && status < 600 ? status : 500).send("Something went wrong. Please refresh the page.");
 });
 
 // ─── HELPERS ───
@@ -4146,11 +4222,20 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             }
         }
 
+        async function safeShareJson(res) {
+            const raw = await res.text();
+            try {
+                return JSON.parse(raw);
+            } catch {
+                return { success: false, error: res.ok ? 'Invalid response from server' : ('Server returned HTTP ' + res.status) };
+            }
+        }
+
         async function loadSharedItems() {
             const grid = document.getElementById('sharedLibraryGrid');
             try {
                 const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/items', { credentials: 'include' });
-                const data = await res.json();
+                const data = await safeShareJson(res);
                 if (!res.ok || !data.success) {
                     grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding: 48px 20px; color: var(--accent-rose);">' + esc(data.error || 'Failed to load items') + '</div>';
                     return;
@@ -4271,32 +4356,40 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             if (!item) return;
             const physicalPath = item.physicalPath;
             const reason = document.getElementById('reason_' + origIdx)?.value?.trim() || '';
-            const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark', {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                credentials: 'include',
-                body: JSON.stringify({ physicalPath, reason })
-            });
-            const data = await res.json();
-            if (data.success) {
-                showShareToast(data.message || 'Marked for Admin approval', 'success');
-                loadSharedItems();
-            } else {
-                showShareToast(data.error || 'Failed to mark item', 'error');
+            try {
+                const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    credentials: 'include',
+                    body: JSON.stringify({ physicalPath, reason })
+                });
+                const data = await safeShareJson(res);
+                if (data.success) {
+                    showShareToast(data.message || 'Marked for Admin approval', 'success');
+                    loadSharedItems();
+                } else {
+                    showShareToast(data.error || 'Failed to mark item', 'error');
+                }
+            } catch (err) {
+                showShareToast(err.message || 'Network error', 'error');
             }
         }
 
         async function unmarkItem(requestId) {
-            const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark/' + requestId, {
-                method: 'DELETE',
-                credentials: 'include'
-            });
-            const data = await res.json();
-            if (data.success) {
-                showShareToast('Mark removed', 'info');
-                loadSharedItems();
-            } else {
-                showShareToast(data.error || 'Failed to unmark', 'error');
+            try {
+                const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark/' + requestId, {
+                    method: 'DELETE',
+                    credentials: 'include'
+                });
+                const data = await safeShareJson(res);
+                if (data.success) {
+                    showShareToast('Mark removed', 'info');
+                    loadSharedItems();
+                } else {
+                    showShareToast(data.error || 'Failed to unmark', 'error');
+                }
+            } catch (err) {
+                showShareToast(err.message || 'Network error', 'error');
             }
         }
 

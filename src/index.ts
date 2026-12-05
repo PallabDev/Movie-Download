@@ -8,6 +8,14 @@ import { sql } from "drizzle-orm";
 import { register } from "./common/auth/auth.js";
 import { DL_API_BASE_URL } from "./module/download/api-client.js";
 
+// Prevent background async errors from crashing the server unexpectedly
+process.on("unhandledRejection", (reason: unknown) => {
+    console.error("[PROCESS] Unhandled promise rejection:", reason);
+});
+process.on("uncaughtException", (err: Error) => {
+    console.error("[PROCESS] Uncaught exception:", err);
+});
+
 // Init DB tables
 console.log("[INIT] Setting up database...");
 try {
@@ -40,7 +48,7 @@ try {
             progress INTEGER DEFAULT 0,
             speed VARCHAR(50),
             eta VARCHAR(50),
-            requested_by INTEGER REFERENCES users(id),
+            requested_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
             created_at TIMESTAMP DEFAULT NOW() NOT NULL,
             updated_at TIMESTAMP DEFAULT NOW() NOT NULL
         )
@@ -172,6 +180,18 @@ try {
         );
         CREATE INDEX IF NOT EXISTS library_del_status_idx ON library_deletion_requests (status);
         CREATE INDEX IF NOT EXISTS library_del_share_idx ON library_deletion_requests (share_link_id);
+        -- Ensure downloads.requested_by allows deleting a user cleanly without FK violation
+        DO $$
+        BEGIN
+            IF EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'downloads_requested_by_fkey') THEN
+                ALTER TABLE downloads DROP CONSTRAINT downloads_requested_by_fkey;
+            END IF;
+            ALTER TABLE downloads
+                ADD CONSTRAINT downloads_requested_by_fkey
+                FOREIGN KEY (requested_by) REFERENCES users(id) ON DELETE SET NULL;
+        EXCEPTION WHEN others THEN
+            NULL;
+        END $$;
         -- Recover any orphaned scheduled deletions across server restart safely without silent deletion
         UPDATE library_deletion_requests
         SET status = CASE WHEN share_link_id IS NOT NULL THEN 'pending' ELSE 'cancelled' END,
