@@ -1,0 +1,996 @@
+/* ==========================================================================
+   KOBRA SYSTEMS UI ARCHITECTURE LAYER (kobra.systems Design Tokens)
+   Inset Shell, Hairline Rules, Monochrome Contrast & Decluttered Surfaces
+   ========================================================================== */
+
+:root {
+    --k-canvas: #111111;
+    --k-shell: #171717;
+    --k-panel: #1c1c1c;
+    --k-surface-2: #242427;
+    --k-field: #18181b;
+    --k-line: #262629;
+    --k-line-strong: #343439;
+    --k-fg: #ededed;
+    --k-fg-muted: #a1a1aa;
+    --k-fg-subtle: #71717a;
+    --k-primary: #ededed;
+    --k-primary-fg: #141414;
+    --k-ring: rgba(237, 237, 237, 0.16);
+    --k-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+body {
+    background: var(--k-canvas);
+    color: var(--k-fg);
+}
+
+code, pre, .cleanup-card-path, .sr-path, .stage-timer-badge, .tabular-nums {
+    font-family: var(--k-font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+/* ─── 1. KOBRA INSET APPLICATION SHELL ─── */
+.app-container {
+    background: var(--k-canvas);
+    gap: 0;
+}
+
+.app-sidebar {
+    width: var(--sidebar-width);
+    background: var(--k-canvas);
+    border-right: none;
+    padding: 8px 6px 10px 10px;
+}
+
+.sidebar-header {
+    height: 46px;
+    padding: 0 8px 6px;
+    border-bottom: none;
+}
+
+.brand-icon-box {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: var(--k-panel);
+    border: 1px solid var(--k-line-strong);
+    color: var(--k-fg);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.brand-name {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--k-fg);
+    letter-spacing: -0.025em;
+}
+
+.brand-tag {
+    font-size: 10.5px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    color: var(--k-fg-muted);
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    padding: 1px 7px;
+    border-radius: 9999px;
+    margin-left: 2px;
+}
+
+.sidebar-content {
+    padding: 8px 2px;
+    gap: 16px;
+}
+
+.nav-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.nav-group-title {
+    font-size: 11.5px;
+    font-weight: 500;
+    text-transform: none;
+    letter-spacing: -0.01em;
+    color: var(--k-fg-subtle);
+    padding: 0 10px 4px;
+}
+
+.nav-link {
+    gap: 10px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    color: var(--k-fg-muted);
+    font-size: 13px;
+    font-weight: 500;
+    border: 1px solid transparent;
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.nav-link .tabler-icon {
+    width: 16px;
+    height: 16px;
+    opacity: 0.78;
+    transition: opacity var(--transition-fast);
+}
+
+.nav-link:hover {
+    background: rgba(255, 255, 255, 0.045);
+    color: var(--k-fg);
+}
+
+.nav-link:hover .tabler-icon {
+    opacity: 1;
+}
+
+.nav-link.active {
+    background: var(--k-panel);
+    color: var(--k-fg);
+    border-color: var(--k-line);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.28);
+}
+
+.nav-link.active .tabler-icon {
+    opacity: 1;
+    color: var(--k-fg);
+}
+
+.nav-badge {
+    margin-left: auto;
+    font-family: var(--k-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    padding: 1px 7px;
+    border-radius: 9999px;
+    background: var(--k-surface-2);
+    color: var(--k-fg);
+    border: 1px solid var(--k-line-strong);
+    line-height: 1.4;
+}
+
+.sidebar-footer {
+    border-top: 1px solid var(--k-line);
+    padding: 10px 4px 2px;
+    background: transparent;
+}
+
+.user-card {
+    padding: 7px 8px;
+    border-radius: 8px;
+    transition: background var(--transition-fast);
+}
+
+.user-card:hover {
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.user-avatar {
+    width: 28px;
+    height: 28px;
+    border-radius: 7px;
+    background: var(--k-panel);
+    border: 1px solid var(--k-line-strong);
+    color: var(--k-fg);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.user-name {
+    font-size: 12.5px;
+    color: var(--k-fg);
+    font-weight: 500;
+}
+
+/* Main Workspace Inset Frame (Kobra Sidebar Shell) */
+.app-main {
+    background: var(--k-shell);
+    border: 1px solid var(--k-line);
+    border-radius: 12px;
+    margin: 8px 8px 8px 4px;
+    overflow: hidden;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+}
+
+.main-header {
+    height: var(--header-height);
+    padding: 0 22px;
+    background: rgba(23, 23, 23, 0.88);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--k-line);
+}
+
+.header-view-title {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--k-fg);
+    letter-spacing: -0.02em;
+}
+
+.bot-status-pill {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    border-radius: 9999px;
+    padding: 4px 10px;
+    color: var(--k-fg-muted);
+    font-size: 11.5px;
+}
+
+.bot-status-pill:hover {
+    border-color: var(--k-line-strong);
+    color: var(--k-fg);
+}
+
+/* ─── 2. KOBRA BUTTONS, INPUTS, TABS & FILTER CHIPS ─── */
+.btn-header,
+.btn-cancel {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 8px;
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    color: var(--k-fg-muted);
+    font-size: 12.5px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), transform 0.08s ease;
+    white-space: nowrap;
+}
+
+.btn-header:hover,
+.btn-cancel:hover {
+    background: var(--k-surface-2);
+    border-color: var(--k-line-strong);
+    color: var(--k-fg);
+}
+
+.btn-header:active,
+.btn-cancel:active,
+.btn-primary-action:active,
+.btn-card-action:active {
+    transform: scale(0.98);
+}
+
+.btn-header.primary,
+.btn-primary-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 14px;
+    border-radius: 8px;
+    background: var(--k-primary);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: var(--k-primary-fg);
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    transition: opacity var(--transition-fast), background var(--transition-fast), transform 0.08s ease;
+    white-space: nowrap;
+}
+
+.btn-header.primary:hover,
+.btn-primary-action:hover {
+    background: #ffffff;
+    opacity: 0.96;
+}
+
+.btn-header.primary svg,
+.btn-primary-action svg {
+    stroke: currentColor;
+}
+
+.btn-header.danger-outline,
+.btn-cleanup-danger {
+    background: rgba(239, 68, 68, 0.12);
+    border: 1px solid rgba(239, 68, 68, 0.35);
+    color: #fca5a5;
+}
+
+.btn-header.danger-outline:hover,
+.btn-cleanup-danger:hover {
+    background: #dc2626;
+    border-color: #ef4444;
+    color: #ffffff;
+}
+
+.btn-optimizer-amber {
+    background: rgba(245, 158, 11, 0.14) !important;
+    border: 1px solid rgba(245, 158, 11, 0.38) !important;
+    color: #fcd34d !important;
+}
+
+.btn-optimizer-amber:hover {
+    background: #d97706 !important;
+    border-color: #f59e0b !important;
+    color: #ffffff !important;
+}
+
+.btn-header.search-active {
+    background: var(--k-surface-2);
+    color: var(--k-fg);
+    border-color: var(--k-line-strong);
+}
+
+/* Inputs & Selects */
+.form-input,
+.modal-form-input,
+.modal-form-select,
+.search-filter-input,
+.media-catalog-search-input,
+.picker-custom-search-wrap input {
+    background: var(--k-field) !important;
+    border: 1px solid var(--k-line) !important;
+    border-radius: 8px !important;
+    color: var(--k-fg) !important;
+    font-family: inherit;
+    font-size: 13px;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+
+.form-input:focus,
+.modal-form-input:focus,
+.modal-form-select:focus,
+.search-filter-input:focus,
+.media-catalog-search-input:focus,
+.picker-custom-search-wrap input:focus {
+    border-color: var(--k-line-strong) !important;
+    box-shadow: 0 0 0 3px var(--k-ring) !important;
+    outline: none !important;
+}
+
+.form-input::placeholder,
+.search-filter-input::placeholder,
+.media-catalog-search-input::placeholder {
+    color: var(--k-fg-subtle);
+}
+
+/* Segmented Tabs (Kobra Tabs) */
+.jf-filter-tabs {
+    background: var(--k-canvas);
+    border: 1px solid var(--k-line);
+    border-radius: 9px;
+    padding: 3px;
+    gap: 2px;
+}
+
+.jf-tab-btn {
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--k-fg-muted);
+    background: transparent;
+    border: 1px solid transparent;
+}
+
+.jf-tab-btn:hover {
+    color: var(--k-fg);
+    background: rgba(255, 255, 255, 0.04);
+}
+
+.jf-tab-btn.active {
+    background: var(--k-surface-2);
+    border-color: var(--k-line-strong);
+    color: var(--k-fg);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+}
+
+.tab-count-badge,
+.tab-badge {
+    font-family: var(--k-font-mono);
+    font-size: 10.5px;
+    padding: 1px 6px;
+    border-radius: 9999px;
+    background: rgba(255, 255, 255, 0.08) !important;
+    color: var(--k-fg-muted) !important;
+}
+
+.jf-tab-btn.active .tab-count-badge,
+.jf-tab-btn.active .tab-badge {
+    background: rgba(255, 255, 255, 0.14) !important;
+    color: var(--k-fg) !important;
+}
+
+/* Filter Chips (Kobra Filter Chips) */
+.releases-filters-bar {
+    padding: 2px 0 6px;
+}
+
+.releases-industry-pills {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.rel-industry-pill,
+.window-pill,
+.pill-btn {
+    height: 30px;
+    padding: 0 13px;
+    border-radius: 9999px;
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    color: var(--k-fg-muted);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: background var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast), transform 0.08s ease;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.rel-industry-pill:hover,
+.window-pill:hover,
+.pill-btn:hover {
+    background: var(--k-surface-2);
+    border-color: var(--k-line-strong);
+    color: var(--k-fg);
+}
+
+.rel-industry-pill.active,
+.window-pill.active,
+.window-pill.active.gold,
+.pill-btn.active {
+    background: var(--k-primary) !important;
+    border-color: var(--k-primary) !important;
+    color: var(--k-primary-fg) !important;
+    font-weight: 600;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* ─── 3. DECLUTTERED KOBRA MEDIA CATALOG GRID & CARDS ─── */
+.releases-container {
+    max-width: 1380px;
+    padding: 18px 24px 36px;
+    gap: 16px;
+}
+
+.media-search-header {
+    margin-bottom: 2px;
+}
+
+.media-search-input-wrap {
+    max-width: 560px;
+    margin: 0 auto;
+}
+
+.releases-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+    gap: 18px;
+}
+
+.movie-release-card {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    border-radius: 12px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: none;
+    transition: border-color var(--transition-normal), background var(--transition-normal);
+}
+
+.movie-release-card:hover {
+    transform: none;
+    background: #202023;
+    border-color: var(--k-line-strong);
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.38);
+}
+
+.movie-release-card.in-library {
+    border-color: rgba(34, 197, 94, 0.28);
+}
+
+.card-poster-wrap {
+    background: #141416;
+    aspect-ratio: 2 / 3;
+    border-bottom: 1px solid var(--k-line);
+}
+
+.card-poster-img {
+    transition: transform 0.38s var(--k-ease);
+}
+
+.movie-release-card:hover .card-poster-img {
+    transform: scale(1.03);
+}
+
+.poster-overlay-gradient {
+    background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 32%, rgba(0, 0, 0, 0.65) 100%);
+}
+
+.card-top-badges {
+    top: 8px;
+    left: 8px;
+    right: 8px;
+}
+
+.badge-rating {
+    background: rgba(17, 17, 17, 0.78);
+    backdrop-filter: blur(8px);
+    color: #f4f4f5;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
+    padding: 2px 7px;
+    font-size: 11px;
+    font-weight: 600;
+    font-family: var(--k-font-mono);
+}
+
+.badge-rating .star-icon {
+    width: 11px;
+    height: 11px;
+    fill: #fbbf24;
+}
+
+.badge-jellyfin-in {
+    background: rgba(17, 17, 17, 0.84);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.42);
+    border-radius: 9999px;
+    padding: 2px 7px;
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: none;
+    letter-spacing: 0;
+    box-shadow: none;
+}
+
+/* Quiet Corner Trailer Trigger (Doesn't obscure poster artwork) */
+.card-play-trailer-btn {
+    top: auto;
+    left: auto;
+    bottom: 8px;
+    right: 8px;
+    transform: none !important;
+    width: 30px;
+    height: 30px;
+    border-radius: 9999px;
+    background: rgba(17, 17, 17, 0.84);
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    backdrop-filter: blur(8px);
+    opacity: 0;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+    transition: opacity var(--transition-fast), background var(--transition-fast), transform var(--transition-fast);
+}
+
+.card-play-trailer-btn svg {
+    width: 12px;
+    height: 12px;
+    fill: #ededed;
+    margin-left: 1px;
+}
+
+.movie-release-card:hover .card-play-trailer-btn,
+.card-play-trailer-btn:focus-visible {
+    opacity: 1;
+}
+
+.card-play-trailer-btn:hover {
+    background: #ededed;
+    border-color: #ededed;
+}
+
+.card-play-trailer-btn:hover svg {
+    fill: #141414;
+}
+
+/* Minimal 2-row Card Footer */
+.card-body-content {
+    padding: 11px 12px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    flex: 1;
+}
+
+.card-title-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.card-movie-title {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--k-fg);
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card-movie-year {
+    font-family: var(--k-font-mono);
+    font-size: 11px;
+    color: var(--k-fg-subtle);
+    flex-shrink: 0;
+}
+
+.card-meta-line {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    min-height: 18px;
+    font-size: 11.5px;
+    color: var(--k-fg-muted);
+}
+
+.card-meta-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.card-meta-dot {
+    color: var(--k-fg-subtle);
+}
+
+.card-platform-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--k-fg-muted);
+    background: var(--k-surface-2);
+    border: 1px solid var(--k-line);
+    padding: 1px 6px;
+    border-radius: 5px;
+    max-width: 98px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.card-bottom-actions {
+    margin-top: auto;
+    padding-top: 6px;
+}
+
+.btn-card-action {
+    height: 32px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+.btn-card-action.primary {
+    background: var(--k-surface-2);
+    color: var(--k-fg);
+    border: 1px solid var(--k-line-strong);
+    box-shadow: none;
+}
+
+.btn-card-action.primary:hover {
+    background: var(--k-primary);
+    color: var(--k-primary-fg);
+    border-color: var(--k-primary);
+    transform: none;
+    box-shadow: none;
+}
+
+.btn-card-action.in-library {
+    background: rgba(34, 197, 94, 0.1);
+    color: #4ade80;
+    border: 1px solid rgba(34, 197, 94, 0.25);
+}
+
+.btn-card-action.in-library:hover {
+    background: rgba(34, 197, 94, 0.2);
+    color: #86efac;
+    transform: none;
+}
+
+/* ─── 4. METRICS, CARDS, PANELS & TABLES (KOBRA STRUCTURAL GRID) ─── */
+.download-station-wrap,
+.jellyfin-wrap,
+.admin-wrap,
+.cleanup-wrap {
+    max-width: 1360px;
+    padding: 20px 24px 48px;
+    gap: 16px;
+}
+
+.metric-card,
+.cleanup-stat-card {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    border-radius: 10px;
+    padding: 14px 16px;
+    box-shadow: none;
+}
+
+.metric-icon-box {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    background: var(--k-surface-2) !important;
+    border: 1px solid var(--k-line-strong);
+}
+
+.metric-value,
+.cleanup-stat-val {
+    font-family: var(--k-font-mono);
+    font-size: 20px;
+    font-weight: 600;
+    color: var(--k-fg);
+}
+
+.metric-label,
+.cleanup-stat-lbl {
+    font-size: 12px;
+    color: var(--k-fg-muted);
+    font-weight: 500;
+}
+
+.history-card,
+.studio-search-card,
+.cleanup-panel,
+.live-progress-card,
+.picker-hero,
+.picker-scraper-section,
+.picker-release-card,
+.cleanup-top-banner,
+.jf-compact-header {
+    background: var(--k-panel) !important;
+    border: 1px solid var(--k-line) !important;
+    border-radius: 12px !important;
+    box-shadow: none !important;
+}
+
+.cleanup-stat-card.highlight-amber,
+.cleanup-stat-card.highlight-rose {
+    background: var(--k-panel);
+    border-color: var(--k-line);
+}
+
+.cleanup-top-banner,
+.jf-compact-header {
+    padding: 16px 20px;
+}
+
+.jf-stat-pill {
+    background: var(--k-field);
+    border: 1px solid var(--k-line);
+    border-radius: 8px;
+    padding: 6px 12px;
+}
+
+/* Hairline Tables */
+.data-table-wrap {
+    border: 1px solid var(--k-line);
+    border-radius: 10px;
+    background: var(--k-shell);
+}
+
+.data-table th {
+    background: rgba(255, 255, 255, 0.02);
+    color: var(--k-fg-subtle);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--k-line);
+}
+
+.data-table td {
+    padding: 11px 14px;
+    border-bottom: 1px solid rgba(38, 38, 41, 0.7);
+    color: var(--k-fg);
+}
+
+.data-table tr:last-child td {
+    border-bottom: none;
+}
+
+.data-table tr:hover td {
+    background: rgba(255, 255, 255, 0.03);
+}
+
+/* Chips & Status Badges */
+.chip,
+.status-badge {
+    border-radius: 6px;
+    font-size: 11px;
+    font-weight: 500;
+    padding: 2px 8px;
+    border: 1px solid var(--k-line);
+    background: var(--k-surface-2);
+    color: var(--k-fg-muted);
+}
+
+.status-badge.completed,
+.chip.jellyfin {
+    background: rgba(34, 197, 94, 0.12);
+    border-color: rgba(34, 197, 94, 0.28);
+    color: #4ade80;
+}
+
+.status-badge.downloading,
+.chip.quality {
+    background: rgba(37, 99, 235, 0.14);
+    border-color: rgba(37, 99, 235, 0.3);
+    color: #93c5fd;
+}
+
+.status-badge.queued,
+.status-badge.pending,
+.status-badge.paused {
+    background: rgba(245, 158, 11, 0.12);
+    border-color: rgba(245, 158, 11, 0.3);
+    color: #fcd34d;
+}
+
+.status-badge.failed {
+    background: rgba(239, 68, 68, 0.12);
+    border-color: rgba(239, 68, 68, 0.3);
+    color: #fca5a5;
+}
+
+.active-move-card-banner {
+    border-color: rgba(37, 99, 235, 0.35) !important;
+    background: var(--k-panel) !important;
+}
+
+/* ─── 5. DOWNLOAD PICKER & MODALS / DRAWERS ─── */
+.modal-backdrop,
+.picker-formats-backdrop,
+.stream-inspector-backdrop,
+.scraper-live-monitor-backdrop {
+    background: rgba(0, 0, 0, 0.72);
+    backdrop-filter: blur(8px);
+}
+
+.modal-card,
+.picker-formats-content,
+.stream-inspector-content,
+.scraper-live-monitor-content,
+.trailer-modal-card {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line-strong);
+    border-radius: 14px;
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.75);
+}
+
+.picker-formats-header,
+.stream-inspector-header,
+.scraper-live-monitor-header,
+.trailer-modal-header {
+    border-bottom: 1px solid var(--k-line);
+    background: var(--k-shell);
+}
+
+.picker-release-card:hover {
+    border-color: var(--k-line-strong) !important;
+    transform: none !important;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35) !important;
+}
+
+.picker-release-card.best-match {
+    border-color: rgba(237, 237, 237, 0.35) !important;
+}
+
+/* ─── 6. PHYSICAL CLEANUP CARDS & SHARED REMOVAL PAGE ─── */
+.cleanup-media-card,
+.sr-card {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line);
+    border-radius: 12px;
+}
+
+.cleanup-media-card:hover,
+.sr-card:hover {
+    transform: none;
+    border-color: var(--k-line-strong);
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.38);
+}
+
+.cleanup-card-poster-wrap,
+.sr-poster-wrap {
+    background: #141416;
+}
+
+.cleanup-card-delete-btn {
+    border-radius: 8px;
+}
+
+.admin-share-card,
+.cleanup-history-item {
+    background: var(--k-field);
+    border: 1px solid var(--k-line);
+    border-radius: 10px;
+}
+
+/* Countdown Host */
+.lib-del-countdown-card {
+    background: rgba(24, 24, 27, 0.96);
+    border: 1px solid rgba(239, 68, 68, 0.48);
+    border-radius: 12px;
+}
+
+.lib-del-countdown-cancel-btn {
+    background: var(--k-primary);
+    color: var(--k-primary-fg);
+}
+
+/* Toast Notifications (Kobra Toast Pill) */
+.toast {
+    background: var(--k-panel);
+    border: 1px solid var(--k-line-strong);
+    border-radius: 10px;
+    color: var(--k-fg);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+}
+
+/* Auth Page */
+.auth-page-container {
+    background: radial-gradient(circle at top center, rgba(255, 255, 255, 0.04), transparent 55%), var(--k-canvas);
+}
+
+.auth-glass-box {
+    background: var(--k-shell);
+    border: 1px solid var(--k-line);
+    border-radius: 14px;
+    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.6);
+}
+
+/* Responsive Adjustments */
+@media (max-width: 900px) {
+    .app-main {
+        margin: 0;
+        border-radius: 0;
+        border-left: none;
+        border-right: none;
+    }
+    .app-sidebar {
+        background: var(--k-shell);
+        border-right: 1px solid var(--k-line);
+        padding: 0;
+    }
+}
+
+@media (max-width: 640px) {
+    .releases-container,
+    .download-station-wrap,
+    .jellyfin-wrap,
+    .admin-wrap,
+    .cleanup-wrap {
+        padding: 12px !important;
+        gap: 12px !important;
+    }
+    .releases-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 10px !important;
+    }
+    .card-body-content {
+        padding: 9px 10px 10px !important;
+        gap: 4px !important;
+    }
+    .card-play-trailer-btn {
+        opacity: 1;
+        width: 26px;
+        height: 26px;
+        bottom: 6px;
+        right: 6px;
+    }
+}

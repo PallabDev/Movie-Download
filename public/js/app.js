@@ -15,6 +15,8 @@ const state = {
     ws: null,
 };
 
+const KOBRA_POSTER_FALLBACK = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318181b'/%3E%3Ctext x='150' y='225' fill='%2371717a' font-family='sans-serif' font-size='13' text-anchor='middle'%3ENo Poster%3C/text%3E%3C/svg%3E";
+
 // SVG Constants
 const ICONS = {
     ai: `<svg class="tabler-icon" viewBox="0 0 24 24" style="width:16px;height:16px;stroke:#fff;"><path d="M6 4m0 2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v4a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z"/><path d="M12 2v2"/><path d="M9 12v9"/><path d="M15 12v9"/><path d="M5 16l4 -2"/><path d="M15 14l4 2"/><path d="M9 8h.01"/><path d="M15 8h.01"/></svg>`,
@@ -2251,7 +2253,7 @@ async function loadRequestedMedia() {
         }
 
         tableBody.innerHTML = items.map(item => {
-            const posterSrc = item.posterUrl || 'https://via.placeholder.com/300x450/111827/ffffff?text=No+Poster';
+            const posterSrc = item.posterUrl || KOBRA_POSTER_FALLBACK;
             const safeTitle = escapeHtml(item.title);
             const rawTitleEscaped = safeTitle.replace(/'/g, "\\'");
             const safePosterEscaped = escapeHtml(item.posterUrl || '').replace(/'/g, "\\'");
@@ -2292,8 +2294,8 @@ async function loadRequestedMedia() {
                 <td style="padding: 10px 12px;">
                     <div style="display: flex; align-items: center; gap: 12px;">
                         <img src="${posterSrc}" alt="${safeTitle}" 
-                             style="width: 38px; height: 54px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #1a1a24; border: 1px solid rgba(255,255,255,0.08); box-shadow: 0 2px 8px rgba(0,0,0,0.4);" 
-                             onerror="this.src='https://via.placeholder.com/300x450/111827/ffffff?text=Media';" />
+                             style="width: 38px; height: 54px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #18181b; border: 1px solid #262629;" 
+                             onerror="this.onerror=null; this.src=KOBRA_POSTER_FALLBACK;" />
                         <div>
                             <div style="font-weight: 600; color: #fff; font-size: 13.5px; line-height: 1.3;">
                                 ${safeTitle}
@@ -5342,77 +5344,81 @@ function handleReleaseCardCopilot(cardKey) {
 }
 window.handleReleaseCardCopilot = handleReleaseCardCopilot;
 
-function generateReleaseCardsHtml(items) {
-    return items.map(item => {
-        const cardKey = registerCardData(item);
-        const posterSrc = item.posterUrl || 'https://via.placeholder.com/300x450/111827/ffffff?text=No+Poster';
-        const rating = item.rating ? Number(item.rating).toFixed(1) : 'N/A';
-        const providers = item.providers || [];
-        const providerBadges = providers.slice(0, 2).map(p => getPlatformBadge(p)).join('');
-        const extraCount = providers.length > 2 ? `<span class="ott-badge more" title="${providers.slice(2).map(p => escapeHtml(p.name)).join(', ')}">+${providers.length - 2}</span>` : '';
+function formatPrimaryPlatformLabel(providers) {
+    if (!Array.isArray(providers) || providers.length === 0) return 'OTT';
+    const raw = String(providers[0]?.name || 'OTT')
+        .replace(/Amazon Channel|Apple TV Channel|Channel/gi, '')
+        .replace(/Amazon Prime Video/i, 'Prime Video')
+        .replace(/Disney\+ Hotstar/i, 'Hotstar')
+        .trim();
+    return raw.length > 14 ? `${raw.slice(0, 13)}…` : raw || 'OTT';
+}
 
-        const year = item.year || (item.releaseDate ? item.releaseDate.slice(0, 4) : '');
-        const displayDate = item.ottReleaseDate || item.releaseDate;
-        const formattedDate = displayDate ? new Date(displayDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent';
-        const isOttDate = Boolean(item.ottReleaseDate);
+function buildKobraReleaseCard(item, opts = {}) {
+    const cardKey = registerCardData(item);
+    const posterSrc = item.posterUrl || KOBRA_POSTER_FALLBACK;
+    const numRating = item.rating ? Number(item.rating) : 0;
+    const ratingBadge = numRating > 0
+        ? `<span class="badge-rating"><svg class="tabler-icon star-icon" viewBox="0 0 24 24"><path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z"/></svg>${numRating.toFixed(1)}</span>`
+        : '<span></span>';
 
-        const isExists = Boolean(item.jellyfinExists);
-        const isSeries = item.mediaType === 'series';
+    const year = item.year || (item.releaseDate ? item.releaseDate.slice(0, 4) : '');
+    const isExists = Boolean(item.jellyfinExists);
+    const isSeries = item.mediaType === 'series';
+    const typeLabel = isSeries
+        ? (item.latestSeason && item.latestSeason > 1 ? `Series S${String(item.latestSeason).padStart(2, '0')}` : 'Series')
+        : 'Movie';
+    const industryLabel = item.industry || 'Cinema';
+    const platformLabel = formatPrimaryPlatformLabel(item.providers || []);
+    const extraCount = (item.providers || []).length > 1 ? ` +${item.providers.length - 1}` : '';
 
-        return `
-            <div class="movie-release-card ${isExists ? 'in-library' : ''}">
-                <div class="card-poster-wrap">
-                    <img src="${posterSrc}" alt="${escapeHtml(item.title)}" class="card-poster-img" loading="lazy" onerror="this.src='https://via.placeholder.com/300x450/111827/ffffff?text=Poster+Unavailable'">
-                    <div class="poster-overlay-gradient"></div>
-                    
-                    <!-- Hover Play Trailer Button -->
-                    <button class="card-play-trailer-btn" onclick="handleReleaseCardTrailer('${cardKey}', event)" title="Watch Trailer">
-                        <svg viewBox="0 0 24 24"><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/></svg>
-                    </button>
+    const actionBtnHtml = (opts.showInLibraryAction && isExists)
+        ? `<button class="btn-card-action in-library" onclick="switchView('jellyfin')" title="Already in your Jellyfin Library">
+               <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>
+               <span>In Library</span>
+           </button>`
+        : `<button class="btn-card-action primary" onclick="handleReleaseCardDownload('${cardKey}')" title="Download ${escapeHtml(item.title)}">
+               <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
+               <span>Download</span>
+           </button>`;
 
-                    <div class="card-top-badges">
-                        <span class="badge-rating">
-                            <svg class="tabler-icon star-icon" viewBox="0 0 24 24"><path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z"/></svg>
-                            ${rating}
-                        </span>
-                        ${isExists ? `<span class="badge-jellyfin-in" title="Already available in your Jellyfin Library"><svg class="tabler-icon" style="width:11px;height:11px;stroke-width:3;display:inline-block;vertical-align:middle;margin-right:2px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>In Library</span>` : ''}
-                    </div>
-                    <div style="position:absolute; bottom:8px; left:8px; display:flex; gap:5px; z-index:3;">
-                        <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? (item.latestSeason && item.latestSeason > 1 ? `TV Series · S${String(item.latestSeason).padStart(2, '0')}` : 'TV Series') : 'Movie'}</span>
-                        <span class="card-industry-tag" style="position:static;">${escapeHtml(item.industry || 'Cinema')}</span>
-                    </div>
-                </div>
-                
-                <div class="card-body-content">
-                    <div class="card-title-row">
-                        <h3 class="card-movie-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
-                        <span class="card-movie-year">${escapeHtml(year)}</span>
-                    </div>
-                    
-                    <div class="card-date-row">
-                        <span class="card-date-label">${isOttDate ? 'OTT Launch:' : 'Released:'}</span>
-                        <span class="card-date-val">${escapeHtml(formattedDate)}</span>
-                    </div>
+    return `
+        <div class="movie-release-card ${isExists ? 'in-library' : ''}">
+            <div class="card-poster-wrap" style="cursor: pointer;" onclick="handleReleaseCardDownload('${cardKey}')">
+                <img src="${posterSrc}" alt="${escapeHtml(item.title)}" class="card-poster-img" loading="lazy" onerror="this.onerror=null; this.src=KOBRA_POSTER_FALLBACK;">
+                <div class="poster-overlay-gradient"></div>
 
-                    <!-- OTT Platforms List -->
-                    <div class="card-ott-providers-row">
-                        ${providerBadges || `<span class="ott-badge generic">OTT Stream</span>`}
-                        ${extraCount}
-                    </div>
+                <button class="card-play-trailer-btn" onclick="handleReleaseCardTrailer('${cardKey}', event)" title="Watch Trailer" aria-label="Watch Trailer">
+                    <svg viewBox="0 0 24 24"><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/></svg>
+                </button>
 
-                    ${item.overview ? `<p class="card-synopsis-text" title="${escapeHtml(item.overview)}">${escapeHtml(item.overview)}</p>` : ''}
-
-                    <!-- Card Bottom Actions: Jellyseerr/Radarr Style Single Download Button -->
-                    <div class="card-bottom-actions">
-                        <button class="btn-card-action primary" onclick="handleReleaseCardDownload('${cardKey}')" title="Download ${escapeHtml(item.title)}">
-                            <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                            <span>Download</span>
-                        </button>
-                    </div>
+                <div class="card-top-badges">
+                    ${ratingBadge}
+                    ${isExists ? `<span class="badge-jellyfin-in" title="Available in Jellyfin Library">In Library</span>` : ''}
                 </div>
             </div>
-        `;
-    }).join('');
+
+            <div class="card-body-content">
+                <div class="card-title-row">
+                    <h3 class="card-movie-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
+                    ${year ? `<span class="card-movie-year">${escapeHtml(year)}</span>` : ''}
+                </div>
+
+                <div class="card-meta-line">
+                    <span class="card-meta-left">${escapeHtml(typeLabel)}<span class="card-meta-dot">·</span>${escapeHtml(industryLabel)}</span>
+                    <span class="card-platform-chip" title="${escapeHtml((item.providers || []).map(p => p.name).join(', ') || 'OTT')}">${escapeHtml(platformLabel + extraCount)}</span>
+                </div>
+
+                <div class="card-bottom-actions">
+                    ${actionBtnHtml}
+                </div>
+            </div>
+        </div>
+    `;
+}
+
+function generateReleaseCardsHtml(items) {
+    return items.map(item => buildKobraReleaseCard(item, { showInLibraryAction: false })).join('');
 }
 
 function renderReleaseCards(items, append = false) {
@@ -5655,7 +5661,7 @@ function openDownloadPicker(media) {
     downloadPickerState.year = media.year || '';
     downloadPickerState.tmdbId = media.tmdbId || null;
     downloadPickerState.mediaType = media.mediaType === 'series' ? 'series' : 'movie';
-    downloadPickerState.posterUrl = media.posterUrl || 'https://via.placeholder.com/300x450/111827/ffffff?text=No+Poster';
+    downloadPickerState.posterUrl = media.posterUrl || KOBRA_POSTER_FALLBACK;
     downloadPickerState.overview = media.overview || '';
     downloadPickerState.trailerKey = media.trailerKey || null;
     downloadPickerState.flickRequestId = media.flickRequestId || null;
@@ -6465,81 +6471,7 @@ let trendingSearchTimer = null;
 let popularSearchTimer = null;
 
 function renderMediaCard(item) {
-    const cardKey = registerCardData(item);
-    const posterSrc = item.posterUrl || 'https://via.placeholder.com/300x450/111827/ffffff?text=No+Poster';
-    const rating = item.rating ? Number(item.rating).toFixed(1) : 'N/A';
-    const providers = item.providers || [];
-    const providerBadges = providers.slice(0, 2).map(p => getPlatformBadge(p)).join('');
-    const extraCount = providers.length > 2 ? `<span class="ott-badge more" title="${providers.slice(2).map(p => escapeHtml(p.name)).join(', ')}">+${providers.length - 2}</span>` : '';
-
-    const year = item.year || (item.releaseDate ? item.releaseDate.slice(0, 4) : '');
-    const displayDate = item.ottReleaseDate || item.releaseDate;
-    const formattedDate = displayDate ? new Date(displayDate).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : 'Recent';
-    const isOttDate = Boolean(item.ottReleaseDate);
-
-    const isExists = Boolean(item.jellyfinExists);
-    const isSeries = item.mediaType === 'series';
-
-    return `
-        <div class="movie-release-card ${isExists ? 'in-library' : ''}">
-            <div class="card-poster-wrap">
-                <img src="${posterSrc}" alt="${escapeHtml(item.title)}" class="card-poster-img" loading="lazy" onerror="this.src='https://via.placeholder.com/300x450/111827/ffffff?text=Poster+Unavailable'">
-                <div class="poster-overlay-gradient"></div>
-                
-                <!-- Hover Play Trailer Button -->
-                <button class="card-play-trailer-btn" onclick="handleReleaseCardTrailer('${cardKey}', event)" title="Watch Trailer">
-                    <svg viewBox="0 0 24 24"><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/></svg>
-                </button>
-
-                <div class="card-top-badges">
-                    <span class="badge-rating">
-                        <svg class="tabler-icon star-icon" viewBox="0 0 24 24"><path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z"/></svg>
-                        ${rating}
-                    </span>
-                    ${isExists ? `<span class="badge-jellyfin-in" title="Already available in your Jellyfin Library"><svg class="tabler-icon" style="width:11px;height:11px;stroke-width:3;display:inline-block;vertical-align:middle;margin-right:2px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>In Library</span>` : ''}
-                </div>
-                <div style="position:absolute; bottom:8px; left:8px; display:flex; gap:5px; z-index:3;">
-                    <span class="card-type-tag ${isSeries ? 'series' : 'movie'}">${isSeries ? (item.latestSeason && item.latestSeason > 1 ? `TV Series · S${String(item.latestSeason).padStart(2, '0')}` : 'TV Series') : 'Movie'}</span>
-                    <span class="card-industry-tag" style="position:static;">${escapeHtml(item.industry || 'Cinema')}</span>
-                </div>
-            </div>
-            
-            <div class="card-body-content">
-                <div class="card-title-row">
-                    <h3 class="card-movie-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
-                    <span class="card-movie-year">${escapeHtml(year)}</span>
-                </div>
-                
-                <div class="card-date-row">
-                    <span class="card-date-label">${isOttDate ? 'OTT Launch:' : 'Released:'}</span>
-                    <span class="card-date-val">${escapeHtml(formattedDate)}</span>
-                </div>
-
-                <!-- OTT Platforms List -->
-                <div class="card-ott-providers-row">
-                    ${providerBadges || `<span class="ott-badge generic">OTT Stream</span>`}
-                    ${extraCount}
-                </div>
-
-                ${item.overview ? `<p class="card-synopsis-text" title="${escapeHtml(item.overview)}">${escapeHtml(item.overview)}</p>` : ''}
-
-                <!-- Card Bottom Actions -->
-                <div class="card-bottom-actions">
-                    ${isExists ? `
-                        <button class="btn-card-action in-library" onclick="switchView('jellyfin')" title="Already in your Jellyfin Library">
-                            <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>
-                            <span>In Library</span>
-                        </button>
-                    ` : `
-                        <button class="btn-card-action primary" onclick="handleReleaseCardCopilot('${cardKey}')" title="Download with AI Copilot">
-                            <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                            <span>Download</span>
-                        </button>
-                    `}
-                </div>
-            </div>
-        </div>
-    `;
+    return buildKobraReleaseCard(item, { showInLibraryAction: true });
 }
 
 // ─── TRENDING CONTROLLERS ───

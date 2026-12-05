@@ -1,56 +1,58 @@
 /* ==========================================================================
-   CINEGRAB - MINIMAL MODERN DESIGN SYSTEM
-   Clean, High-Contrast Dark UI with Minimal Radii & Tabler Icons
+   CINEGRAB x KOBRA SYSTEMS DESIGN TOKENS
+   Neutral Obsidian Surfaces, Architectural Hairlines & Crisp Contrast
    ========================================================================== */
 
 :root {
-    /* Minimal Dark Palette */
-    --bg-base: #0b0d11;
-    --bg-surface: #12151b;
-    --bg-surface-elevated: #181c24;
-    --bg-surface-hover: #202631;
-    --bg-input: #0e1117;
-    
-    /* Clean Borders */
-    --border-subtle: #202530;
-    --border-medium: #2c3342;
-    --border-focus: #3b82f6;
+    /* Kobra Obsidian Neutral Scale */
+    --bg-base: #111111;
+    --bg-surface: #171717;
+    --bg-surface-elevated: #1c1c1c;
+    --bg-surface-hover: #242427;
+    --bg-input: #18181b;
 
-    /* High-Contrast Neutral Typography */
-    --text-primary: #f8fafc;
-    --text-secondary: #94a3b8;
-    --text-muted: #64748b;
-    --text-inverse: #0b0d11;
+    /* Crisp Hairline Borders */
+    --border-subtle: #262629;
+    --border-medium: #323236;
+    --border-focus: #71717a;
 
-    /* Clean Minimal Accents (No Purple) */
-    --accent-blue: #3b82f6;
-    --accent-blue-subtle: rgba(59, 130, 246, 0.12);
-    --accent-cyan: #0ea5e9;
-    --accent-emerald: #10b981;
-    --accent-emerald-subtle: rgba(16, 185, 129, 0.12);
+    /* Typography Foreground Scale */
+    --text-primary: #ededed;
+    --text-secondary: #a1a1aa;
+    --text-muted: #71717a;
+    --text-inverse: #141414;
+
+    /* Disciplined Semantic Accents */
+    --accent-blue: #2563eb;
+    --accent-blue-subtle: rgba(37, 99, 235, 0.14);
+    --accent-cyan: #38bdf8;
+    --accent-emerald: #22c55e;
+    --accent-emerald-subtle: rgba(34, 197, 94, 0.14);
     --accent-amber: #f59e0b;
-    --accent-amber-subtle: rgba(245, 158, 11, 0.12);
+    --accent-amber-subtle: rgba(245, 158, 11, 0.14);
     --accent-rose: #ef4444;
-    --accent-rose-subtle: rgba(239, 68, 68, 0.12);
+    --accent-rose-subtle: rgba(239, 68, 68, 0.14);
 
-    /* Tight, Less Rounded Radii */
-    --radius-xs: 2px;
-    --radius-sm: 4px;
-    --radius-md: 6px;
-    --radius-lg: 8px;
+    /* Kobra Radii */
+    --radius-xs: 4px;
+    --radius-sm: 6px;
+    --radius-md: 10px;
+    --radius-lg: 14px;
 
-    /* Minimal Flat Shadows */
-    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-    --shadow-md: 0 4px 12px rgba(0, 0, 0, 0.4);
-    --shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.5);
+    /* Minimal Surface Shadows */
+    --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+    --shadow-lg: 0 18px 48px rgba(0, 0, 0, 0.65);
 
-    /* Dimensions */
-    --sidebar-width: 250px;
-    --header-height: 56px;
+    /* Shell Dimensions */
+    --sidebar-width: 244px;
+    --header-height: 54px;
 
-    /* Transitions */
-    --transition-fast: 0.12s ease;
-    --transition-normal: 0.2s ease;
+    /* Kobra Motion Curves */
+    --k-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --k-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+    --transition-fast: 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+    --transition-normal: 0.22s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* Base Reset */
@@ -66,7 +68,7 @@ html, body {
     width: 100%;
     background-color: var(--bg-base);
     color: var(--text-primary);
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-family: 'Plus Jakarta Sans', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     font-size: 13.5px;
     line-height: 1.5;
     -webkit-font-smoothing: antialiased;
@@ -77,23 +79,23 @@ html, body {
 h1, h2, h3, h4, h5, h6 {
     font-weight: 600;
     color: var(--text-primary);
-    letter-spacing: -0.01em;
+    letter-spacing: -0.02em;
 }
 
 /* Scrollbars */
 ::-webkit-scrollbar {
-    width: 5px;
-    height: 5px;
+    width: 6px;
+    height: 6px;
 }
 ::-webkit-scrollbar-track {
     background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-    background: var(--border-subtle);
-    border-radius: var(--radius-xs);
+    background: rgba(255, 255, 255, 0.14);
+    border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-    background: var(--border-medium);
+    background: rgba(255, 255, 255, 0.24);
 }
 
 .tabular-nums {

@@ -3960,7 +3960,11 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Link Unavailable - CineGrab</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
+    <link rel="stylesheet" href="/css/kobra-ui.css?v=${Date.now()}">
 </head>
 <body>
     <div class="auth-page-container">
@@ -3988,8 +3992,9 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
+    <link rel="stylesheet" href="/css/kobra-ui.css?v=${Date.now()}">
     <style>
         /* Override SPA viewport lock so this standalone page scrolls smoothly */
         html, body {
@@ -4005,29 +4010,28 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             padding: 24px 18px 72px;
             display: flex;
             flex-direction: column;
-            gap: 18px;
+            gap: 16px;
         }
         .sr-hero {
-            background: linear-gradient(135deg, rgba(24, 28, 36, 0.96), rgba(14, 17, 23, 0.98));
-            border: 1px solid var(--border-medium);
-            border-radius: 14px;
-            padding: 20px 22px;
+            background: #1c1c1c;
+            border: 1px solid #262629;
+            border-radius: 12px;
+            padding: 18px 20px;
             display: flex;
             flex-wrap: wrap;
             justify-content: space-between;
             align-items: center;
             gap: 16px;
-            box-shadow: var(--shadow-md);
         }
         .sr-toolbar {
             position: sticky;
             top: 10px;
             z-index: 40;
-            background: rgba(18, 21, 27, 0.92);
-            backdrop-filter: blur(14px);
-            border: 1px solid var(--border-medium);
+            background: rgba(23, 23, 23, 0.92);
+            backdrop-filter: blur(12px);
+            border: 1px solid #262629;
             border-radius: 12px;
-            padding: 12px 14px;
+            padding: 10px 14px;
             display: flex;
             flex-wrap: wrap;
             gap: 10px;
@@ -4505,8 +4509,9 @@ function getLoginPage(): string {
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/kobra-ui.css">
 </head>
 <body>
     <div class="auth-page-container">
@@ -4554,8 +4559,9 @@ function getRegisterPage(): string {
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css">
+    <link rel="stylesheet" href="/css/kobra-ui.css">
 </head>
 <body>
     <div class="auth-page-container">
@@ -4634,8 +4640,9 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="/css/style.css?v=${Date.now()}">
+    <link rel="stylesheet" href="/css/kobra-ui.css?v=${Date.now()}">
     <style>
         .msg-bubble img {
             width: 76px !important;
@@ -4665,31 +4672,6 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
             float: none !important;
             margin: 0 !important;
         }
-        .window-pill {
-            background: rgba(255, 255, 255, 0.05);
-            border: 1px solid rgba(255, 255, 255, 0.1);
-            color: var(--text-secondary);
-            padding: 4px 11px;
-            border-radius: 20px;
-            font-size: 11.5px;
-            font-weight: 600;
-            cursor: pointer;
-            transition: all 0.2s ease;
-        }
-        .window-pill:hover {
-            background: rgba(255, 255, 255, 0.1);
-            color: #fff;
-        }
-        .window-pill.active {
-            background: rgba(236, 72, 153, 0.2);
-            border-color: rgba(236, 72, 153, 0.5);
-            color: #f472b6;
-        }
-        .window-pill.active.gold {
-            background: rgba(245, 158, 11, 0.2);
-            border-color: rgba(245, 158, 11, 0.5);
-            color: #fbbf24;
-        }
     </style>
     <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
 </head>
@@ -4711,20 +4693,30 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
             </div>
 
             <div class="sidebar-content">
-                <div>
-                    <div class="nav-group-title">Navigation</div>
+                ${isUser ? `
+                <div class="nav-group">
+                    <div class="nav-group-title">Library</div>
                     <nav class="sidebar-nav">
-                        ${isUser ? `
                         <a class="nav-link active" href="/jellyfin" data-view="jellyfin" onclick="navigateRoute(event, 'jellyfin')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                             <span>Jellyfin Library</span>
                         </a>
-                        ` : `
+                    </nav>
+                </div>
+                ` : `
+                <div class="nav-group">
+                    <div class="nav-group-title">Catalog</div>
+                    <nav class="sidebar-nav">
                         <a class="nav-link ${activeView === 'releases' ? 'active' : ''}" href="/" data-view="releases" onclick="navigateRoute(event, 'releases')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4v16"/><path d="M16 4v16"/><path d="M4 8h4"/><path d="M4 16h4"/><path d="M4 12h16"/><path d="M16 8h4"/><path d="M16 16h4"/></svg>
                             <span>Media</span>
-                            <span class="nav-badge" style="background: rgba(229, 9, 20, 0.2); color: #ff5252; border: 1px solid rgba(229, 9, 20, 0.4);">OTT</span>
                         </a>
+                    </nav>
+                </div>
+
+                <div class="nav-group">
+                    <div class="nav-group-title">Workspace</div>
+                    <nav class="sidebar-nav">
                         <a class="nav-link ${activeView === 'downloads' ? 'active' : ''}" href="/download" data-view="downloads" onclick="navigateRoute(event, 'downloads')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
                             <span>Download Station</span>
@@ -4737,33 +4729,39 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                         <a class="nav-link ${activeView === 'media' ? 'active' : ''}" href="/media" data-view="media" onclick="navigateRoute(event, 'media')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M15 10l4.553 -2.276a1 1 0 0 1 1.447 .894v6.764a1 1 0 0 1 -1.447 .894l-4.553 -2.276v-4z"/><path d="M3 6m0 2a2 2 0 0 1 2 -2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2h-8a2 2 0 0 1 -2 -2z"/></svg>
                             <span>Library Mover</span>
-                            <span class="nav-badge" id="pendingMediaBadge" style="display:none; background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4);">0</span>
+                            <span class="nav-badge" id="pendingMediaBadge" style="display:none">0</span>
                         </a>
                         <a class="nav-link ${activeView === 'optimizer' ? 'active' : ''}" href="/optimizer" data-view="optimizer" onclick="navigateRoute(event, 'optimizer')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
                             <span>Optimizer</span>
-                            <span class="nav-badge" id="optimizerPendingBadge" style="display:none; background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4);">0</span>
+                            <span class="nav-badge" id="optimizerPendingBadge" style="display:none">0</span>
                         </a>
                         <a class="nav-link ${activeView === 'jellyfin' ? 'active' : ''}" href="/jellyfin" data-view="jellyfin" onclick="navigateRoute(event, 'jellyfin')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
                             <span>Jellyfin Library</span>
                         </a>
-                        ${isAdmin ? `
+                    </nav>
+                </div>
+
+                ${isAdmin ? `
+                <div class="nav-group">
+                    <div class="nav-group-title">Administration</div>
+                    <nav class="sidebar-nav">
                         <a class="nav-link ${activeView === 'cleanup' ? 'active' : ''}" href="/cleanup" data-view="cleanup" onclick="navigateRoute(event, 'cleanup')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
-                            <span>Admin Removal</span>
+                            <span>Direct Removal</span>
                         </a>
                         <a class="nav-link ${activeView === 'mod-removals' ? 'active' : ''}" href="/mod-removals" data-view="mod-removals" onclick="navigateRoute(event, 'mod-removals')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2"/><path d="M9 3m0 2a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
                             <span>Mod Removals</span>
-                            <span class="nav-badge" id="cleanupSidebarBadge" style="display:none; background: rgba(244, 63, 94, 0.2); color: #fb7185; border: 1px solid rgba(244, 63, 94, 0.4);">0</span>
+                            <span class="nav-badge" id="cleanupSidebarBadge" style="display:none">0</span>
                         </a>
                         <a class="nav-link ${activeView === 'admin' ? 'active' : ''}" href="/user" data-view="admin" onclick="navigateRoute(event, 'admin')">
                             <svg class="tabler-icon" viewBox="0 0 24 24"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065z"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/></svg>
-                            <span>Admin Settings</span>
-                        </a>` : ""}`}
+                            <span>Settings</span>
+                        </a>
                     </nav>
-                </div>
+                </div>` : ""}`}
             </div>
 
             <div class="sidebar-footer">
@@ -4909,7 +4907,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                     <!-- Target Media Hero Banner -->
                     <div class="picker-hero" id="pickerHeroCard">
                         <div class="picker-hero-poster-wrap">
-                            <img id="pickerPosterImg" src="https://via.placeholder.com/300x450/111827/ffffff?text=Loading..." alt="Poster" class="picker-hero-poster">
+                            <img id="pickerPosterImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='300' height='450' viewBox='0 0 300 450'%3E%3Crect width='300' height='450' fill='%2318181b'/%3E%3Ctext x='150' y='225' fill='%2371717a' font-family='sans-serif' font-size='14' text-anchor='middle'%3ELoading Poster%3C/text%3E%3C/svg%3E" alt="Poster" class="picker-hero-poster">
                         </div>
                         <div class="picker-hero-info">
                             <div class="picker-hero-title-row">
@@ -5265,7 +5263,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                     </div>
 
                     <!-- Active Ingest Transfer Banner (Dynamic) -->
-                    <div id="activeMoveCard" class="studio-search-card" style="display:none; border-color: rgba(59, 130, 246, 0.4); background: linear-gradient(180deg, rgba(59, 130, 246, 0.08) 0%, rgba(18, 21, 27, 0.95) 100%);">
+                    <div id="activeMoveCard" class="studio-search-card active-move-card-banner" style="display:none;">
                         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
                             <div style="display: flex; align-items: center; gap: 8px;">
                                 <span class="status-dot online"></span>
@@ -5422,7 +5420,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Scan Library
                                 </button>
-                                <button class="btn-primary-action" id="btnQueueAllUnopt" onclick="queueAllUnoptimized()" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px; background: linear-gradient(135deg, #f59e0b, #d97706);">
+                                <button class="btn-primary-action btn-optimizer-amber" id="btnQueueAllUnopt" onclick="queueAllUnoptimized()" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
                                     Optimize All Oversized
                                 </button>
@@ -5579,7 +5577,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                         <button type="button" class="jf-tab-btn" id="adminTabSources" onclick="switchAdminSubTab('sources')">
                             <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M9 4v16"/><path d="M15 4v16"/><path d="M4 9h16"/><path d="M4 15h16"/></svg>
                             <span>Scraper Sources Pipeline</span>
-                            <span class="tab-badge" id="adminSourcesCountBadge" style="background: rgba(56, 139, 253, 0.2); color: #58a6ff;">3</span>
+                            <span class="tab-badge" id="adminSourcesCountBadge">3</span>
                         </button>
                     </div>
 
@@ -5588,7 +5586,6 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                         <div class="studio-search-card">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
                                 <h2 style="font-size: 15px; margin: 0;">Create New User</h2>
-                                <span class="chip best" style="font-size: 11px;">Admin Only</span>
                             </div>
                             <div class="admin-create-user-grid">
                                 <input type="text" id="adminNewName" class="form-input" placeholder="Full Name">
@@ -5715,11 +5712,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                 <div class="cleanup-wrap">
                     <div class="cleanup-top-banner">
                         <div>
-                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                <span class="chip" style="background: rgba(244, 63, 94, 0.16); color: #fb7185; border-color: rgba(244, 63, 94, 0.35);">Admin Direct Delete</span>
-                                <h1 style="font-size: 18px; margin: 0; color: #fff; font-weight: 700;">Physical Library Removal</h1>
-                            </div>
-                            <p style="font-size: 12px; color: var(--text-secondary); margin: 4px 0 0;">
+                            <h1 style="font-size: 17px; margin: 0; color: var(--k-fg); font-weight: 600;">Direct Physical Removal</h1>
+                            <p style="font-size: 12px; color: var(--text-secondary); margin: 3px 0 0;">
                                 Select Movies or TV Shows on disk and delete permanently with confirmation and a 10-second cancellation window.
                             </p>
                         </div>
@@ -5751,7 +5745,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <option value="title_desc">Title Z–A</option>
                                 </select>
                                 <button type="button" class="btn-header" id="btnCleanupSelectVisible" onclick="toggleSelectVisibleCleanupItems()">Select All</button>
-                                <button type="button" class="btn-header" id="btnCleanupDeleteSelected" onclick="deleteSelectedPhysicalItems()" style="display:none; color: #fff; background: #e11d48; border-color: #fb7185; font-weight: 600;"></button>
+                                <button type="button" class="btn-header btn-cleanup-danger" id="btnCleanupDeleteSelected" onclick="deleteSelectedPhysicalItems()" style="display:none; font-weight: 600;"></button>
                             </div>
                         </div>
                         <div id="adminPhysicalLibraryGrid" class="cleanup-media-grid">
@@ -5766,11 +5760,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                 <div class="cleanup-wrap">
                     <div class="cleanup-top-banner">
                         <div>
-                            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-                                <span class="chip quality" style="font-size: 11px;">Moderator Review</span>
-                                <h1 style="font-size: 18px; margin: 0; color: #fff; font-weight: 700;">Mod Removal Requests &amp; Share Links</h1>
-                            </div>
-                            <p style="font-size: 12px; color: var(--text-secondary); margin: 4px 0 0;">
+                            <h1 style="font-size: 17px; margin: 0; color: var(--k-fg); font-weight: 600;">Mod Removal Requests &amp; Share Links</h1>
+                            <p style="font-size: 12px; color: var(--text-secondary); margin: 3px 0 0;">
                                 Create links for Moderators to mark media, then approve &amp; delete or reject their requests with a 10-second cancellation timer.
                             </p>
                         </div>
