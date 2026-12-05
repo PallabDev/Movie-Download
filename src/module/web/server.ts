@@ -4304,7 +4304,7 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
                     <span style="opacity: 0.45;">•</span>
                     <span class="tabular-nums" id="srHeroMarkedSize">0 B</span>
                 </div>
-                <button class="btn-header" onclick="loadSharedItems()">Refresh</button>
+                <button class="btn-header" onclick="loadSharedItems(this)">Refresh</button>
                 <a href="/" class="btn-header" style="text-decoration: none;">Dashboard</a>
             </div>
         </div>
@@ -4395,7 +4395,14 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             }
         }
 
-        async function loadSharedItems() {
+        async function loadSharedItems(btnEl) {
+            if (btnEl && btnEl.dataset.loading === 'true') return;
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.dataset.loading = 'true';
+                btnEl.innerHTML = '<svg class="tabler-icon spin" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3a9 9 0 1 0 9 9"/></svg> Loading...';
+            }
             const grid = document.getElementById('sharedLibraryGrid');
             try {
                 const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/items', { credentials: 'include' });
@@ -4417,6 +4424,12 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
                 renderSharedLibrary();
             } catch (err) {
                 grid.innerHTML = '<div style="grid-column:1/-1; text-align:center; padding: 48px 20px; color: var(--accent-rose);">' + esc(err.message) + '</div>';
+            } finally {
+                if (btnEl) {
+                    btnEl.disabled = false;
+                    delete btnEl.dataset.loading;
+                    btnEl.innerHTML = origHtml;
+                }
             }
         }
 
@@ -4484,12 +4497,12 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
                 if (!reqObj) {
                     actionHtml = '<div class="sr-actions">'
                         + '<input type="text" class="form-input" list="removalReasonsList" id="reason_' + origIdx + '" placeholder="Reason (optional)" style="padding:5px 8px; font-size:11.5px;">'
-                        + '<button type="button" class="sr-btn-mark" onclick="markItemForRemoval(' + origIdx + ')">Mark to Remove</button>'
+                        + '<button type="button" class="sr-btn-mark" onclick="markItemForRemoval(' + origIdx + ', this)">Mark to Remove</button>'
                         + '</div>';
                 } else if (it.pendingRequest && (CURRENT_USER.role === 'admin' || it.pendingRequest.requestedBy === CURRENT_USER.id)) {
                     actionHtml = '<div class="sr-actions">'
                         + '<div style="font-size:11px; color:#fcd34d; line-height:1.35;">Marked by ' + esc(it.pendingRequest.requestedByName || 'Mod') + (it.pendingRequest.reason ? ': ' + esc(it.pendingRequest.reason) : '') + '</div>'
-                        + '<button type="button" class="sr-btn-unmark" onclick="unmarkItem(' + it.pendingRequest.id + ')">Unmark Request</button>'
+                        + '<button type="button" class="sr-btn-unmark" onclick="unmarkItem(' + it.pendingRequest.id + ', this)">Unmark Request</button>'
                         + '</div>';
                 } else {
                     actionHtml = '<div class="sr-actions"><span style="font-size:11px; color:var(--text-muted); text-align:center; padding:6px 0;">Awaiting Admin Review</span></div>';
@@ -4515,9 +4528,16 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
             }).join('');
         }
 
-        async function markItemForRemoval(origIdx) {
+        async function markItemForRemoval(origIdx, btnEl) {
+            if (btnEl && btnEl.dataset.loading === 'true') return;
             const item = sharedItems[origIdx];
             if (!item) return;
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.dataset.loading = 'true';
+                btnEl.innerHTML = '<svg class="tabler-icon spin" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3a9 9 0 1 0 9 9"/></svg> Marking...';
+            }
             const physicalPath = item.physicalPath;
             const reason = document.getElementById('reason_' + origIdx)?.value?.trim() || '';
             try {
@@ -4530,16 +4550,29 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
                 const data = await safeShareJson(res);
                 if (data.success) {
                     showShareToast(data.message || 'Marked for Admin approval', 'success');
-                    loadSharedItems();
+                    await loadSharedItems();
                 } else {
                     showShareToast(data.error || 'Failed to mark item', 'error');
                 }
             } catch (err) {
                 showShareToast(err.message || 'Network error', 'error');
+            } finally {
+                if (btnEl && btnEl.isConnected) {
+                    btnEl.disabled = false;
+                    delete btnEl.dataset.loading;
+                    btnEl.innerHTML = origHtml;
+                }
             }
         }
 
-        async function unmarkItem(requestId) {
+        async function unmarkItem(requestId, btnEl) {
+            if (btnEl && btnEl.dataset.loading === 'true') return;
+            const origHtml = btnEl ? btnEl.innerHTML : '';
+            if (btnEl) {
+                btnEl.disabled = true;
+                btnEl.dataset.loading = 'true';
+                btnEl.innerHTML = '<svg class="tabler-icon spin" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 3a9 9 0 1 0 9 9"/></svg> Unmarking...';
+            }
             try {
                 const res = await fetch('/api/removal-shares/' + encodeURIComponent(SHARE_TOKEN) + '/mark/' + requestId, {
                     method: 'DELETE',
@@ -4548,12 +4581,18 @@ function getSharedRemovalPage(user: any, share: any, token: string): string {
                 const data = await safeShareJson(res);
                 if (data.success) {
                     showShareToast('Mark removed', 'info');
-                    loadSharedItems();
+                    await loadSharedItems();
                 } else {
                     showShareToast(data.error || 'Failed to unmark', 'error');
                 }
             } catch (err) {
                 showShareToast(err.message || 'Network error', 'error');
+            } finally {
+                if (btnEl && btnEl.isConnected) {
+                    btnEl.disabled = false;
+                    delete btnEl.dataset.loading;
+                    btnEl.innerHTML = origHtml;
+                }
             }
         }
 
@@ -4946,7 +4985,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             <span style="font-size: 13px; color: var(--text-muted);">Loading more releases...</span>
                         </div>
                         <div id="releasesInfiniteEnd" class="releases-infinite-end hidden">
-                            <span class="releases-infinite-end-badge">✓ You've reached the end of the catalog</span>
+                            <span class="releases-infinite-end-badge"><svg class="tabler-icon text-emerald" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M5 12l5 5l10 -10"/></svg><span>You've reached the end of the catalog</span></span>
                         </div>
                     </div>
                 </div>
@@ -4986,7 +5025,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <span>Watch Trailer</span>
                                 </button>
                                 <button class="btn-header" style="color: var(--accent-cyan); display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 6px 12px;" onclick="openScraperLiveMonitor(downloadPickerState.title)" title="Open Real-time Scraper Pipeline Tracer">
-                                    <span>⚡ Scraper Tracer</span>
+                                    <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
+                                    <span>Scraper Tracer</span>
                                 </button>
                                 <span class="picker-hero-status-note" id="pickerHeroStatusNote">Searching scraper service for HD/OTT releases...</span>
                             </div>
@@ -5002,7 +5042,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             </div>
                             <div class="picker-custom-search-wrap">
                                 <input type="text" id="pickerCustomSearchInput" placeholder="Adjust search query..." onkeydown="if (event.key === 'Enter') triggerPickerCustomSearch()">
-                                <button class="btn-primary-action" onclick="triggerPickerCustomSearch()" style="padding: 6px 14px; font-size: 12px;">Search</button>
+                                <button class="btn-primary-action" onclick="triggerPickerCustomSearch(this)" style="padding: 6px 14px; font-size: 12px;">Search</button>
                             </div>
                         </div>
 
@@ -5027,7 +5067,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             <span style="font-size: 11px; color: var(--text-muted);">Top 100 trending shows & movies on OTT in India</span>
                         </div>
                         <div class="releases-header-right">
-                            <button class="btn-primary-action" id="btnRefreshTrending" onclick="loadTrendingMedia(1, true)" style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;">
+                            <button class="btn-primary-action" id="btnRefreshTrending" onclick="loadTrendingMedia(1, true, this)" style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;">
                                 <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                 <span>Refresh</span>
                             </button>
@@ -5097,7 +5137,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             <span style="font-size: 11px; color: var(--text-muted);">Most watched & highest acclaimed OTT media in India</span>
                         </div>
                         <div class="releases-header-right">
-                            <button class="btn-primary-action" id="btnRefreshPopular" onclick="loadPopularMedia(1, true)" style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;">
+                            <button class="btn-primary-action" id="btnRefreshPopular" onclick="loadPopularMedia(1, true, this)" style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;">
                                 <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                 <span>Refresh</span>
                             </button>
@@ -5216,8 +5256,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Manage active and completed Telegram file downloads.</p>
                             </div>
                             <div style="display: flex; gap: 8px; align-items: center;">
-                                <button class="btn-header" style="color: var(--accent-amber);" onclick="clearFailedDownloads()" title="Remove failed jobs">Clear Failed</button>
-                                <button class="btn-header" style="color: var(--text-muted);" onclick="clearAllDownloads()" title="Clear completed and cancelled">Clear All</button>
+                                <button class="btn-header" style="color: var(--accent-amber);" onclick="clearFailedDownloads(this)" title="Remove failed jobs">Clear Failed</button>
+                                <button class="btn-header" style="color: var(--text-muted);" onclick="clearAllDownloads(this)" title="Clear completed and cancelled">Clear All</button>
                             </div>
                         </div>
                         <div class="data-table-wrap">
@@ -5255,11 +5295,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
                                     Sync from Flick
                                 </button>
-                                <button class="btn-header" onclick="loadRequestedMedia()" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 5px 12px;">
+                                <button class="btn-header" onclick="loadRequestedMedia(this)" style="display: inline-flex; align-items: center; gap: 5px; font-size: 12px; padding: 5px 12px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
                                     Refresh
                                 </button>
-                                <button class="btn-header" style="color: var(--accent-rose);" onclick="clearAllRequestedMedia()">Clear All Requests</button>
+                                <button class="btn-header" style="color: var(--accent-rose);" onclick="clearAllRequestedMedia(this)">Clear All Requests</button>
                             </div>
                         </div>
                         <div class="data-table-wrap">
@@ -5352,11 +5392,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 </p>
                             </div>
                             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                                <button class="btn-header" onclick="scanPendingMedia()" style="display: inline-flex; align-items: center; gap: 5px;">
+                                <button class="btn-header" onclick="scanPendingMedia(this)" style="display: inline-flex; align-items: center; gap: 5px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Scan Pending
                                 </button>
-                                <button class="btn-primary-action" id="btnMoveAllMedia" onclick="moveAllPendingMedia()" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
+                                <button class="btn-primary-action" id="btnMoveAllMedia" onclick="moveAllPendingMedia(this)" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
                                     Move All to Library
                                 </button>
@@ -5388,7 +5428,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 <h2 style="font-size: 15px;">Ingest Audit Log</h2>
                                 <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Completed safe file moves with verified SHA-256 checksums.</p>
                             </div>
-                            <button class="btn-header" onclick="loadMediaHistory()" title="Refresh Log" style="display: inline-flex; align-items: center; gap: 4px;">
+                            <button class="btn-header" onclick="loadMediaHistory(this)" title="Refresh Log" style="display: inline-flex; align-items: center; gap: 4px;">
                                 <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                 Refresh
                             </button>
@@ -5480,11 +5520,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 </p>
                             </div>
                             <div style="display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
-                                <button class="btn-header" onclick="triggerOptimizerScan()" style="display: inline-flex; align-items: center; gap: 5px;">
+                                <button class="btn-header" onclick="triggerOptimizerScan(this)" style="display: inline-flex; align-items: center; gap: 5px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Scan Library
                                 </button>
-                                <button class="btn-primary-action btn-optimizer-amber" id="btnQueueAllUnopt" onclick="queueAllUnoptimized()" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
+                                <button class="btn-primary-action btn-optimizer-amber" id="btnQueueAllUnopt" onclick="queueAllUnoptimized(this)" style="padding: 5px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
                                     Optimize All Oversized
                                 </button>
@@ -5518,8 +5558,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Durable FFmpeg background worker jobs.</p>
                             </div>
                             <div style="display: flex; gap: 8px;">
-                                <button class="btn-header" style="color: var(--accent-amber);" onclick="clearOptimizerHistory()">Clear Finished</button>
-                                <button class="btn-header" onclick="loadOptimizerData()" title="Refresh Queue" style="display: inline-flex; align-items: center; gap: 4px;">
+                                <button class="btn-header" style="color: var(--accent-amber);" onclick="clearOptimizerHistory(this)">Clear Finished</button>
+                                <button class="btn-header" onclick="loadOptimizerData(this)" title="Refresh Queue" style="display: inline-flex; align-items: center; gap: 4px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Refresh
                                 </button>
@@ -5583,7 +5623,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                         </div>
                         <div style="display: flex; gap: 8px; margin-top: 10px;">
                             <input type="text" id="jfCheckInput" class="form-input" placeholder="Type any movie or show (e.g. Asur, Panchayat, Inception, Gullak)..." style="flex: 1; font-size: 12.5px;" oninput="handleJellyfinSearchInput(this.value)" onkeydown="if(event.key==='Enter') checkJellyfinItem()">
-                            <button class="btn-primary-action" onclick="checkJellyfinItem()" style="padding: 6px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
+                            <button class="btn-primary-action" onclick="checkJellyfinItem(this)" style="padding: 6px 14px; font-size: 12px; display: inline-flex; align-items: center; gap: 5px;">
                                 <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg>
                                 Check
                             </button>
@@ -5613,7 +5653,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                         <span class="tab-count-badge" id="tabCountSeries">0</span>
                                     </button>
                                 </div>
-                                <button class="btn-header" onclick="loadJellyfinLibrary(true)" title="Refresh Library" style="display: inline-flex; align-items: center; gap: 4px;">
+                                <button class="btn-header" onclick="loadJellyfinLibrary(true, this)" title="Refresh Library" style="display: inline-flex; align-items: center; gap: 4px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Refresh
                                 </button>
@@ -5660,14 +5700,14 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <option value="mod">Mod (Full Access except Users)</option>
                                     <option value="admin">Admin (Full Access + Users)</option>
                                 </select>
-                                <button class="btn-primary-action" onclick="addAdminUser()">Add User</button>
+                                <button class="btn-primary-action" onclick="addAdminUser(this)">Add User</button>
                             </div>
                         </div>
 
                         <div class="history-card">
                             <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
                                 <h2 style="font-size: 15px; margin: 0;">Registered Users</h2>
-                                <button class="btn-header" onclick="loadAdminUsers()" title="Refresh Users" style="display: inline-flex; align-items: center; gap: 4px;">
+                                <button class="btn-header" onclick="loadAdminUsers(this)" title="Refresh Users" style="display: inline-flex; align-items: center; gap: 4px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Refresh
                                 </button>
@@ -5730,7 +5770,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                         <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M12 18l.01 0"/><path d="M9.172 15.172a4 4 0 0 1 5.656 0"/><path d="M6.343 12.343a8 8 0 0 1 11.314 0"/><path d="M3.515 9.515c4.686 -4.687 12.284 -4.687 17 0"/></svg>
                                         <span>Test</span>
                                     </button>
-                                    <button type="button" class="btn-primary-action" onclick="addAdminSource()" style="flex: 1; padding: 7px 12px; font-size: 12px;">Add Source</button>
+                                    <button type="button" class="btn-primary-action" onclick="addAdminSource(this)" style="flex: 1; padding: 7px 12px; font-size: 12px;">Add Source</button>
                                 </div>
                             </div>
                             <div id="newSourceTestResult" style="display:none; margin-top: 10px; font-size: 12px; padding: 8px 12px; border-radius: var(--radius-sm);"></div>
@@ -5742,7 +5782,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <h2 style="font-size: 15px; margin: 0;">Configured Scraper Sources</h2>
                                     <p style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">Active sources queried simultaneously when users search media.</p>
                                 </div>
-                                <button class="btn-header" onclick="loadAdminSources()" title="Refresh Sources" style="display: inline-flex; align-items: center; gap: 4px;">
+                                <button class="btn-header" onclick="loadAdminSources(this)" title="Refresh Sources" style="display: inline-flex; align-items: center; gap: 4px;">
                                     <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/></svg>
                                     Refresh
                                 </button>
@@ -5790,7 +5830,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                 <span class="jf-stat-val tabular-nums" id="cleanupStatTotalSize">--</span>
                                 <span class="jf-stat-lbl">Disk Used</span>
                             </div>
-                            <button type="button" class="btn-header" onclick="loadAdminPhysicalRemoval()" style="padding: 8px 12px;">Refresh</button>
+                            <button type="button" class="btn-header" onclick="loadAdminPhysicalRemoval(this)" style="padding: 8px 12px;">Refresh</button>
                         </div>
                     </div>
 
@@ -5809,7 +5849,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                                     <option value="title_desc">Title Z–A</option>
                                 </select>
                                 <button type="button" class="btn-header" id="btnCleanupSelectVisible" onclick="toggleSelectVisibleCleanupItems()">Select All</button>
-                                <button type="button" class="btn-header btn-cleanup-danger" id="btnCleanupDeleteSelected" onclick="deleteSelectedPhysicalItems()" style="display:none; font-weight: 600;"></button>
+                                <button type="button" class="btn-header btn-cleanup-danger" id="btnCleanupDeleteSelected" onclick="deleteSelectedPhysicalItems(this)" style="display:none; font-weight: 600;"></button>
                             </div>
                         </div>
                         <div id="adminPhysicalLibraryGrid" class="cleanup-media-grid">
@@ -5830,11 +5870,11 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             </p>
                         </div>
                         <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
-                            <button type="button" class="btn-primary-action" onclick="createRemovalShareLink()" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12.5px;">
+                            <button type="button" class="btn-primary-action" onclick="createRemovalShareLink(this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; font-size: 12.5px;">
                                 <svg class="tabler-icon" style="width:15px;height:15px;" viewBox="0 0 24 24"><path d="M10 14a3.5 3.5 0 0 0 5 0l4 -4a3.5 3.5 0 0 0 -5 -5l-.5 .5"/><path d="M14 10a3.5 3.5 0 0 0 -5 0l-4 4a3.5 3.5 0 0 0 5 5l.5 -.5"/></svg>
                                 <span>Create Mod Share Link</span>
                             </button>
-                            <button type="button" class="btn-header" onclick="loadModRemovalRequestsPage()" style="padding: 8px 12px;">Refresh</button>
+                            <button type="button" class="btn-header" onclick="loadModRemovalRequestsPage(this)" style="padding: 8px 12px;">Refresh</button>
                         </div>
                     </div>
 
@@ -5867,8 +5907,8 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
                             </div>
                             <div style="display: flex; gap: 8px; flex-wrap: wrap;" id="cleanupPendingActionsBar">
                                 <button type="button" class="btn-header" onclick="toggleSelectAllPendingCards()">Select All</button>
-                                <button type="button" class="btn-header" onclick="approveSelectedDeletionRequests()" style="color: #fb7185; border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.1);">Approve &amp; Delete Selected</button>
-                                <button type="button" class="btn-header" onclick="rejectSelectedDeletionRequests()">Reject Selected</button>
+                                <button type="button" class="btn-header" onclick="approveSelectedDeletionRequests(this)" style="color: #fb7185; border-color: rgba(244,63,94,0.4); background: rgba(244,63,94,0.1);">Approve &amp; Delete Selected</button>
+                                <button type="button" class="btn-header" onclick="rejectSelectedDeletionRequests(this)">Reject Selected</button>
                             </div>
                         </div>
                         <div id="adminPendingDeletionsGrid" class="cleanup-pending-grid"></div>
@@ -5936,7 +5976,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
             <div class="stream-inspector-header">
                 <div class="stream-inspector-header-info">
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="font-size:20px;">🔍</span>
+                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width:20px;height:20px;color:var(--accent-cyan);"><path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg>
                         <h3 id="streamInspectorTitle" style="font-size:16px; font-weight:700; color:#fff; margin:0;">Stream Link Inspector</h3>
                     </div>
                     <div class="stream-inspector-subtitle" id="streamInspectorSubtitle" style="font-size:12px; color:var(--text-muted); margin-top:3px;">
@@ -5962,7 +6002,7 @@ function getDashboardPage(user: any, initialView: string = "chat"): string {
             <div class="scraper-live-monitor-header">
                 <div class="scraper-live-monitor-header-info">
                     <div style="display:flex; align-items:center; gap:8px;">
-                        <span style="display:inline-block; animation:pulse 1.5s infinite; font-size:18px;">⚡</span>
+                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width:18px;height:18px;color:var(--accent-amber);animation:pulse 1.5s infinite;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
                         <h3 id="scraperLiveMonitorTitle" style="font-size:16px; font-weight:700; color:#fff; margin:0;">Live Scraper Pipeline Tracer</h3>
                     </div>
                     <div class="scraper-live-monitor-subtitle" id="scraperLiveMonitorSubtitle" style="font-size:12px; color:var(--text-muted); margin-top:3px;">

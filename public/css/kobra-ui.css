@@ -933,6 +933,105 @@ code, pre, .cleanup-card-path, .sr-path, .stage-timer-badge, .tabular-nums {
     color: var(--k-primary-fg);
 }
 
+/* Modal Action Buttons & Spinner / Loading States */
+@keyframes k-spin {
+    to { transform: rotate(360deg); }
+}
+
+.tabler-icon {
+    flex-shrink: 0;
+}
+
+.tabler-icon.spin {
+    animation: k-spin 0.75s linear infinite;
+}
+
+.btn-loading,
+[data-loading="true"],
+.is-loading {
+    pointer-events: none !important;
+    opacity: 0.72 !important;
+    cursor: wait !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 5px !important;
+}
+
+.btn-modal-secondary,
+.btn-modal-cancel,
+.btn-modal-confirm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    padding: 8px 14px;
+    transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn-modal-cancel {
+    background: var(--k-field);
+    border: 1px solid var(--k-line);
+    color: var(--k-fg-muted);
+}
+
+.btn-modal-cancel:hover {
+    background: var(--k-surface-2);
+    border-color: var(--k-line-strong);
+    color: var(--k-fg);
+}
+
+.btn-modal-secondary {
+    background: var(--k-surface-2);
+    border: 1px solid var(--k-line-strong);
+    color: var(--k-fg);
+}
+
+.btn-modal-secondary:hover {
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.24);
+}
+
+.btn-modal-confirm.danger {
+    background: #dc2626;
+    border: 1px solid rgba(248, 113, 113, 0.4);
+    color: #fff;
+}
+
+.btn-modal-confirm.danger:hover {
+    background: #ef4444;
+}
+
+.btn-modal-confirm.primary {
+    background: #2563eb;
+    border: 1px solid rgba(96, 165, 250, 0.4);
+    color: #fff;
+}
+
+.btn-modal-confirm.primary:hover {
+    background: #3b82f6;
+}
+
+.badge,
+.chip,
+.status-badge,
+.formats-section-title,
+.releases-infinite-end-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+}
+
+.formats-section-title {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+}
+
 /* Toast Notifications (Kobra Toast Pill) */
 .toast {
     background: var(--k-panel);

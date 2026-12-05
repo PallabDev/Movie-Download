@@ -27,6 +27,76 @@ const ICONS = {
     bot: `<svg class="tabler-icon text-blue" viewBox="0 0 24 24" style="width:16px;height:16px;"><path d="M15 10l-4 4l6 6l4 -16l-18 7l4 2l2 6l3 -4"/></svg>`,
 };
 
+// Reusable Tabler SVG Icon Helper (zero emojis)
+function tablerIcon(name, size = 14, extraClass = '', extraStyle = '') {
+    const s = Number(size) || 14;
+    const cls = extraClass ? `tabler-icon ${extraClass}` : 'tabler-icon';
+    const style = `width:${s}px;height:${s}px;${extraStyle}`;
+    const paths = {
+        loader: '<path d="M12 3a9 9 0 1 0 9 9"/>',
+        search: '<path d="M10 10m-7 0a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/>',
+        bolt: '<path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/>',
+        check: '<path d="M5 12l5 5l10 -10"/>',
+        x: '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>',
+        alert: '<path d="M12 9v4"/><path d="M12 17h.01"/><path d="M5 19h14a2 2 0 0 0 1.84 -2.75l-7.1 -12.25a2 2 0 0 0 -3.5 0l-7.1 12.25a2 2 0 0 0 1.75 2.75"/>',
+        box: '<path d="M12 3l8 4.5l0 9l-8 4.5l-8 -4.5l0 -9l8 -4.5"/><path d="M12 12l8 -4.5"/><path d="M12 12l0 9"/><path d="M12 12l-8 -4.5"/>',
+        tv: '<path d="M3 7m0 2a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2z"/><path d="M16 3l-4 4l-4 -4"/>',
+        movie: '<path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 8l4 0"/><path d="M4 16l4 0"/><path d="M4 12l16 0"/><path d="M16 8l4 0"/><path d="M16 16l4 0"/>',
+        rocket: '<path d="M4 13a8 8 0 0 1 7 7a6 6 0 0 0 3 -5a9 9 0 0 0 6 -8a3 3 0 0 0 -3 -3a9 9 0 0 0 -8 6a6 6 0 0 0 -5 3"/><path d="M7 14a6 6 0 0 0 -3 6a6 6 0 0 0 6 -3"/><path d="M15 9m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>',
+        refresh: '<path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>',
+        globe: '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M3.6 9h16.8"/><path d="M3.6 15h16.8"/><path d="M11.5 3a17 17 0 0 0 0 18"/><path d="M12.5 3a17 17 0 0 1 0 18"/>',
+        ban: '<path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M5.7 5.7l12.6 12.6"/>',
+        'trending-down': '<path d="M3 7l6 6l4 -4l8 8"/><path d="M21 10l0 7l-7 0"/>',
+        files: '<path d="M15 3v4a1 1 0 0 0 1 1h4"/><path d="M18 17h-7a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h4l5 5v7a2 2 0 0 1 -2 2z"/><path d="M16 17v2a2 2 0 0 1 -2 2h-7a2 2 0 0 1 -2 -2v-10a2 2 0 0 1 2 -2h2"/>',
+        star: '<path d="M12 17.75l-6.172 3.245l1.179 -6.873l-5 -4.867l6.9 -1l3.086 -6.253l3.086 6.253l6.9 1l-5 4.867l1.179 6.873z"/>',
+        'arrow-right': '<path d="M5 12l14 0"/><path d="M13 18l6 -6"/><path d="M13 6l6 6"/>',
+        'chevron-up': '<path d="M6 15l6 -6l6 6"/>',
+        trash: '<path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/>',
+        download: '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>',
+        play: '<path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/>',
+        pause: '<path d="M6 5m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/><path d="M14 5m0 1a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/>',
+        library: '<polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/>'
+    };
+    return `<svg class="${cls}" viewBox="0 0 24 24" style="${style}" aria-hidden="true">${paths[name] || paths.bolt}</svg>`;
+}
+
+// Spam-click lock & button loading helper
+const pendingActionLocks = new Set();
+
+async function withButtonLoading(btnEl, loadingLabel, asyncFn, opts = {}) {
+    const lockKey = opts.lockKey || null;
+    if (lockKey && pendingActionLocks.has(lockKey)) return;
+    if (btnEl && btnEl.dataset && btnEl.dataset.loading === 'true') return;
+
+    if (lockKey) pendingActionLocks.add(lockKey);
+    const origHtml = btnEl ? btnEl.innerHTML : null;
+    const origDisabled = btnEl ? Boolean(btnEl.disabled) : false;
+
+    if (btnEl) {
+        btnEl.dataset.loading = 'true';
+        btnEl.classList.add('is-loading');
+        btnEl.disabled = true;
+        const spinnerSize = opts.spinnerSize || 13;
+        btnEl.innerHTML = loadingLabel
+            ? `${tablerIcon('loader', spinnerSize, 'spin')}<span>${escapeHtml(loadingLabel)}</span>`
+            : tablerIcon('loader', spinnerSize, 'spin');
+    }
+
+    try {
+        return await asyncFn();
+    } finally {
+        if (lockKey) pendingActionLocks.delete(lockKey);
+        if (btnEl) {
+            delete btnEl.dataset.loading;
+            btnEl.classList.remove('is-loading');
+            if (btnEl.isConnected && opts.restore !== false) {
+                btnEl.disabled = origDisabled;
+                if (origHtml !== null) btnEl.innerHTML = origHtml;
+            }
+        }
+    }
+}
+
 // ==========================================================================
 // TOAST NOTIFICATIONS
 // ==========================================================================
@@ -172,13 +242,13 @@ function getLanguageTag(text) {
         /\[(?:hin|hindi)[-+_\s/][^\]]+\]/i.test(lower) ||
         /\[[^\]]+[-+_\s/](?:hin|hindi)\]/i.test(lower) ||
         /\b(hin-eng|eng-hin|hin-tam|tam-hin|hin-tel|tel-hin|hin-kan|kan-hin)\b/i.test(lower)) {
-        return { type: 'lang-hindi', label: '🇮🇳 HINDI' };
+        return { type: 'lang-hindi', label: 'HINDI' };
     }
     if (/\b(bengali|bangla|ben|beng)\b/i.test(lower) || /\[(?:ben|bengali|bangla)[-+_\s/][^\]]+\]/i.test(lower) || /\b(ben-eng|eng-ben|hin-ben|ben-hin)\b/i.test(lower)) {
-        return { type: 'lang-bengali', label: '🇧🇩 BENGALI' };
+        return { type: 'lang-bengali', label: 'BENGALI' };
     }
     if (/\b(dual|dual-audio|dual\s*audio|multi|multi-audio|multi\s*audio|tri-audio)\b/i.test(lower) || /\[(?:dual|multi)[^\]]*\]/i.test(lower)) {
-        return { type: 'lang-dual', label: '🌐 DUAL AUDIO' };
+        return { type: 'lang-dual', label: `${tablerIcon('globe', 11)} DUAL AUDIO` };
     }
     if (/\b(malayalam|malay|mal)\b/i.test(lower)) return { type: 'lang-other', label: 'MALAYALAM' };
     if (/\b(telugu|tel)\b/i.test(lower)) return { type: 'lang-other', label: 'TELUGU' };
@@ -253,7 +323,11 @@ function showConfirmModal({
         });
 
         const dismissValue = hasCustomActions ? 'cancel' : false;
+        let settled = false;
         const cleanup = (result) => {
+            if (settled) return;
+            settled = true;
+            backdrop.querySelectorAll('button').forEach((b) => { b.disabled = true; });
             backdrop.classList.remove('active');
             window.removeEventListener('keydown', handleKey);
             setTimeout(() => backdrop.remove(), 200);
@@ -683,7 +757,7 @@ function renderActiveDownloads() {
                                 <circle class="lpc-ring-bg" cx="22" cy="22" r="20"></circle>
                                 <circle class="lpc-ring-fill ${ringClass}" cx="22" cy="22" r="20" style="stroke-dashoffset: ${offset}"></circle>
                             </svg>
-                            <div class="lpc-percent-text">${isComplete ? '✓' : isFailed ? '✕' : (dl.percent || 0) + '%'}</div>
+                            <div class="lpc-percent-text">${isComplete ? tablerIcon('check', 15, 'text-emerald') : isFailed ? tablerIcon('x', 15, 'text-rose') : (dl.percent || 0) + '%'}</div>
                         </div>
                         <div class="lpc-info">
                             <div class="lpc-title" title="${escapeHtml(dl.title)}">${escapeHtml(dl.title)}</div>
@@ -720,7 +794,11 @@ function renderActiveDownloads() {
             }
 
             const pctText = card.querySelector('.lpc-percent-text');
-            if (pctText) pctText.textContent = isComplete ? '✓' : isFailed ? '✕' : (dl.percent || 0) + '%';
+            if (pctText) {
+                if (isComplete) pctText.innerHTML = tablerIcon('check', 15, 'text-emerald');
+                else if (isFailed) pctText.innerHTML = tablerIcon('x', 15, 'text-rose');
+                else pctText.textContent = (dl.percent || 0) + '%';
+            }
 
             const bar = card.querySelector('.lpc-linear-bar');
             if (bar) bar.style.width = `${dl.percent || 0}%`;
@@ -757,7 +835,9 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
     const safeContent = (content || '').trim();
 
     if (!safeContent) {
-        formattedHtml = `<p style="color: var(--text-muted); font-style: italic;">⚠️ No response received. Please try again or check your bot connection.</p>`;
+        formattedHtml = `<p style="color: var(--text-muted); font-style: italic; display: inline-flex; align-items: center; gap: 6px;">${tablerIcon('alert', 14)} <span>No response received. Please try again or check your bot connection.</span></p>`;
+    } else if (meta.alertType === 'warning') {
+        formattedHtml = `<p style="color: var(--accent-amber); display: inline-flex; align-items: center; gap: 6px;">${tablerIcon('alert', 14)} <span>${escapeHtml(safeContent)}</span></p>`;
     } else if (sender === 'user') {
         formattedHtml = `<p>${escapeHtml(safeContent).replace(/\n/g, '<br>')}</p>`;
     } else {
@@ -794,7 +874,7 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                 searchResultsHtml = `
                     <div class="chat-other-releases-toggle-wrap">
                         <button type="button" class="btn-toggle-other-releases" onclick="toggleOtherReleases(this)">
-                            <span>🔄 View other available releases (${results.length} total)</span>
+                            <span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('refresh', 14)} View other available releases (${results.length} total)</span>
                             <svg class="tabler-icon" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M6 9l6 6l6 -6"/></svg>
                         </button>
                         <div class="chat-search-results-panel collapsible-other-releases" style="display: none; margin-top: 8px;">
@@ -821,7 +901,7 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                                         <strong>Option #${optionIndex}:</strong> ${escapeHtml(titleText)}
                                                     </div>
                                                     <div class="chat-release-tags">
-                                                        <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">⚡ 10Gbps</span>
+                                                        <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">${tablerIcon('bolt', 12)} 10Gbps</span>
                                                         ${langTag ? `<span class="badge ${langTag.type}">${langTag.label}</span>` : ''}
                                                         <span class="badge res">${escapeHtml(res.toUpperCase())}</span>
                                                         ${sizeStr ? `<span class="badge size">${sizeStr}</span>` : ''}
@@ -830,7 +910,7 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                                 </div>
                                             </div>
                                             <button class="btn-download-release ${isSelected ? 'selected-btn' : ''}" onclick="event.stopPropagation(); handleQuickPrompt('#${optionIndex}')">
-                                                ${isSelected ? '✓ Selected' : `Option #${optionIndex} Formats ➔`}
+                                                ${isSelected ? `${tablerIcon('check', 13)} Selected` : `Option #${optionIndex} Formats ${tablerIcon('arrow-right', 13)}`}
                                             </button>
                                         </div>
                                     `;
@@ -849,14 +929,14 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                 <div class="chat-search-results-panel">
                     ${isUnavailable ? `
                         <div style="background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; padding: 12px 14px; margin-bottom: 12px; display: flex; align-items: center; gap: 10px; color: #fca5a5;">
-                            <span style="font-size: 1.2rem;">⚠️</span>
+                            <span style="display:inline-flex;align-items:center;">${tablerIcon('alert', 18)}</span>
                             <span style="font-size: 0.85rem; line-height: 1.4;">
                                 <strong>Option #${unavailableIdx} is currently unavailable</strong> (source links on upstream file host have expired or been removed). Please select one of the other working releases below:
                             </span>
                         </div>
                     ` : ''}
                     <div class="chat-search-header">
-                        <span>📦 <strong>${escapeHtml(movieTitle || 'Available Releases')}</strong> ${movieYear ? `(${escapeHtml(movieYear)})` : ''} · <strong>${results.length} Options Available</strong></span>
+                        <span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('box', 15)} <span><strong>${escapeHtml(movieTitle || 'Available Releases')}</strong> ${movieYear ? `(${escapeHtml(movieYear)})` : ''} · <strong>${results.length} Options Available</strong></span></span>
                         <span class="chat-search-hint">${isUnavailable ? 'Choose another release below' : 'Select a release below to view download qualities'}</span>
                     </div>
                     <div class="chat-search-list">
@@ -885,9 +965,9 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                             </div>
                                             <div class="chat-release-tags">
                                                 ${isThisUnavailable ? `
-                                                    <span class="badge" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 700;">❌ Links Expired</span>
+                                                    <span class="badge" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 700;">${tablerIcon('x', 12)} Links Expired</span>
                                                 ` : `
-                                                    <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">⚡ 10Gbps</span>
+                                                    <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">${tablerIcon('bolt', 12)} 10Gbps</span>
                                                 `}
                                                 ${langTag ? `<span class="badge ${langTag.type}">${langTag.label}</span>` : ''}
                                                 <span class="badge res">${escapeHtml(res.toUpperCase())}</span>
@@ -899,11 +979,11 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                     </div>
                                     ${isThisUnavailable ? `
                                         <button class="btn-download-release" disabled style="opacity: 0.5; cursor: not-allowed; background: #374151; color: #9ca3af;" onclick="event.stopPropagation();">
-                                            ⚠️ Expired
+                                            ${tablerIcon('alert', 13)} Expired
                                         </button>
                                     ` : `
                                         <button class="btn-download-release ${isRecommended ? 'primary' : ''}" onclick="event.stopPropagation(); handleQuickPrompt('#${optionIndex}')">
-                                            Select Option #${optionIndex} ➔
+                                            Select Option #${optionIndex} ${tablerIcon('arrow-right', 13)}
                                         </button>
                                     `}
                                 </div>
@@ -942,13 +1022,13 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                             <div class="format-badges-row">
                                                 <span class="badge ${b.resolution === '4K' ? 'codec' : 'res'}">${escapeHtml(b.resolution)}</span>
                                                 ${b.fileSize ? `<span class="badge size">${escapeHtml(b.fileSize)}</span>` : ''}
-                                                ${isInLib ? `<span class="badge" style="background:rgba(234,179,8,0.15);color:#facc15;border:1px solid rgba(234,179,8,0.35);">⚠️ In Library</span>` : (b.isRecommended ? `<span class="badge rec">⭐ Recommended</span>` : '')}
+                                                ${isInLib ? `<span class="badge" style="background:rgba(234,179,8,0.15);color:#facc15;border:1px solid rgba(234,179,8,0.35);">${tablerIcon('alert', 12)} In Library</span>` : (b.isRecommended ? `<span class="badge rec">${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended</span>` : '')}
                                             </div>
                                         </div>
                                         <div class="format-card-label">${escapeHtml(b.label)}</div>
                                         ${isInLib ? `
                                         <button class="btn-download-format" disabled style="opacity:0.65;cursor:not-allowed;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text-muted);" title="Already in your Jellyfin Library">
-                                            ⚠️ In Library
+                                            ${tablerIcon('alert', 13)} In Library
                                         </button>
                                         ` : `
                                         <button class="btn-download-format ${b.isRecommended ? 'primary' : ''}" onclick="triggerSpecificFormatDownload('${escapeHtml(targetUrl).replace(/'/g, "\\'")}', '${escapeHtml(b.qualityKey)}', '${escapeHtml(title).replace(/'/g, "\\'")}', true, undefined, '${escapeHtml(b.fileSize)}', this, '${b.linkUrl ? escapeHtml(b.linkUrl).replace(/'/g, "\\'") : ''}')">
@@ -1008,14 +1088,14 @@ function addChatMessage(content, sender = 'assistant', meta = {}) {
                                     <div class="format-badges-row">
                                         <span class="badge ${f.resolution === '4K' ? 'codec' : 'res'}">${escapeHtml(f.resolution)}</span>
                                         ${f.fileSize ? `<span class="badge size">${escapeHtml(f.fileSize)}</span>` : ''}
-                                        ${f.isRecommended && !isBroken ? `<span class="badge rec">⭐ Recommended</span>` : ''}
-                                        ${isBroken ? `<span class="badge badge-broken" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;">❌ Link Not Working</span>` : ''}
+                                        ${f.isRecommended && !isBroken ? `<span class="badge rec">${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended</span>` : ''}
+                                        ${isBroken ? `<span class="badge badge-broken" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;">${tablerIcon('x', 12)} Link Not Working</span>` : ''}
                                     </div>
                                 </div>
                                 <div class="format-card-label">${escapeHtml(f.label)}</div>
                                 <button class="btn-download-format ${f.isRecommended && !isBroken ? 'primary' : ''} ${isBroken ? 'btn-broken' : ''}" ${isBroken ? 'disabled style="opacity:0.6;cursor:not-allowed;border-color:rgba(239,68,68,0.4);color:#f87171;"' : `onclick="triggerSpecificFormatDownload('${escapeHtml(targetUrl).replace(/'/g, "\\'")}', '${escapeHtml(f.qualityKey)}', '${escapeHtml(title).replace(/'/g, "\\'")}', false, undefined, '${escapeHtml(f.fileSize)}', this, '${f.linkUrl ? escapeHtml(f.linkUrl).replace(/'/g, "\\'") : ''}')"`}>
                                     <svg class="tabler-icon" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                                    ${isBroken ? '⚠️ Link Broken' : `Download ${escapeHtml(f.resolution)}`}
+                                    ${isBroken ? `${tablerIcon('alert', 13)} Link Broken` : `Download ${escapeHtml(f.resolution)}`}
                                 </button>
                             </div>
                             `;
@@ -1128,15 +1208,17 @@ function addChatDownloadInitiated(jobId, title) {
 
     el.innerHTML = `
         <div class="msg-bubble chat-dl-bubble" style="max-width: 480px; width: 100%;">
-            <div style="font-weight: 600; font-size: 13px; color: #fff; margin-bottom: 3px;">
-                🚀 Download Queued: ${escapeHtml(title)}
+            <div style="font-weight: 600; font-size: 13px; color: #fff; margin-bottom: 3px; display: flex; align-items: center; gap: 6px;">
+                ${tablerIcon('rocket', 15, 'text-blue')}
+                <span>Download Queued: ${escapeHtml(title)}</span>
             </div>
             <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">
                 File is downloading in the background. Check live speed, progress, and logs in the Download Station.
             </div>
             <a href="/download" class="btn-chat-station-link" onclick="navigateRoute(event, 'downloads')">
                 <svg class="tabler-icon" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                <span>Go to Download Station ➔</span>
+                <span>Go to Download Station</span>
+                ${tablerIcon('arrow-right', 13)}
             </a>
         </div>
     `;
@@ -1149,8 +1231,8 @@ function completeChatDownload(jobId, title, success, error) {
     if (!el) return;
     el.innerHTML = `
         <div class="msg-bubble chat-dl-bubble" style="max-width: 480px; width: 100%;">
-            <div style="font-weight: 600; font-size: 13px; color: ${success ? 'var(--accent-emerald)' : 'var(--accent-rose)'}; margin-bottom: 3px;">
-                ${success ? '✅ Download Finished & Ready' : '❌ Download Failed'}
+            <div style="font-weight: 600; font-size: 13px; color: ${success ? 'var(--accent-emerald)' : 'var(--accent-rose)'}; margin-bottom: 3px; display: flex; align-items: center; gap: 6px;">
+                ${success ? `${tablerIcon('check', 15, 'text-emerald')}<span>Download Finished & Ready</span>` : `${tablerIcon('x', 15, 'text-rose')}<span>Download Failed</span>`}
             </div>
             <div style="font-size: 12px; color: var(--text-secondary); margin-bottom: 10px;">${escapeHtml(title)}</div>
             ${error ? `<div style="font-size: 11.5px; color: var(--accent-rose); margin-bottom: 10px;">${escapeHtml(error)}</div>` : ''}
@@ -1203,7 +1285,7 @@ async function sendChatMessage() {
 
         if (!response.ok || data.error) {
             const errText = data.error || `Server error (${response.status})`;
-            addChatMessage(`⚠️ ${errText}`, 'assistant');
+            addChatMessage(errText, 'assistant', { alertType: 'warning' });
         } else {
             const replyText = data.reply || 'Done processing your request!';
             let searchResults = data.meta?.searchResults || null;
@@ -1233,7 +1315,7 @@ async function sendChatMessage() {
         }
     } catch (err) {
         removeTypingIndicator();
-        addChatMessage(`⚠️ Connection error: ${err.message}. Please check your bot connection and try again.`, 'assistant');
+        addChatMessage(`Connection error: ${err.message}. Please check your bot connection and try again.`, 'assistant', { alertType: 'warning' });
     } finally {
         state.sendingChat = false;
         document.getElementById('btnSendChat').disabled = false;
@@ -1355,62 +1437,61 @@ async function performStudioSearch() {
         return;
     }
 
-    btn.disabled = true;
-    resultsArea.innerHTML = `
-        <div style="text-align: center; padding: 30px; color: var(--text-secondary);">
-            <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
-            <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
-            <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
-            <div style="margin-top: 10px; font-size: 12.5px;">Searching movie releases...</div>
-        </div>
-    `;
+    return withButtonLoading(btn, 'Searching...', async () => {
+        resultsArea.innerHTML = `
+            <div style="text-align: center; padding: 30px; color: var(--text-secondary);">
+                <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
+                <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
+                <div class="typing-dot" style="display: inline-block; width: 6px; height: 6px; margin: 0 3px;"></div>
+                <div style="margin-top: 10px; font-size: 12.5px;">Searching movie releases...</div>
+            </div>
+        `;
 
-    try {
-        const response = await fetch('/api/search', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ title, type: 'movie', year })
-        });
+        try {
+            const response = await fetch('/api/search', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ title, type: 'movie', year })
+            });
 
-        const data = await response.json();
-        if (data.error) {
-            resultsArea.innerHTML = `<div class="auth-error-alert" style="display: block;">${escapeHtml(data.error)}</div>`;
-            return;
-        }
+            const data = await response.json();
+            if (data.error) {
+                resultsArea.innerHTML = `<div class="auth-error-alert" style="display: block;">${escapeHtml(data.error)}</div>`;
+                return;
+            }
 
-        if (data.status === 'skipped') {
-            resultsArea.innerHTML = `
-                <div class="media-result-card" style="border-color: var(--accent-emerald);">
-                    <div style="display: flex; align-items: center; gap: 10px;">
-                        <svg class="tabler-icon text-emerald" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>
-                        <div>
-                            <div class="card-title">${escapeHtml(data.message)}</div>
-                            <div class="chip jellyfin" style="margin-top: 4px;">Already in Jellyfin Movie Library</div>
+            if (data.status === 'skipped') {
+                resultsArea.innerHTML = `
+                    <div class="media-result-card" style="border-color: var(--accent-emerald);">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <svg class="tabler-icon text-emerald" style="width:22px;height:22px;" viewBox="0 0 24 24"><path d="M5 12l5 5l10 -10"/></svg>
+                            <div>
+                                <div class="card-title">${escapeHtml(data.message)}</div>
+                                <div class="chip jellyfin" style="margin-top: 4px;">Already in Jellyfin Movie Library</div>
+                            </div>
                         </div>
                     </div>
-                </div>
-            `;
-            return;
-        }
+                `;
+                return;
+            }
 
-        if (data.status === 'no_results' || !data.results || data.results.length === 0) {
-            resultsArea.innerHTML = `
-                <div style="text-align: center; padding: 30px; color: var(--text-muted);">
-                    <div style="font-size: 13px; font-weight: 600; color: #fff;">No movie releases found</div>
-                    <div style="font-size: 12px; margin-top: 2px;">Try adjusting the title or query.</div>
-                </div>
-            `;
-            return;
-        }
+            if (data.status === 'no_results' || !data.results || data.results.length === 0) {
+                resultsArea.innerHTML = `
+                    <div style="text-align: center; padding: 30px; color: var(--text-muted);">
+                        <div style="font-size: 13px; font-weight: 600; color: #fff;">No movie releases found</div>
+                        <div style="font-size: 12px; margin-top: 2px;">Try adjusting the title or query.</div>
+                    </div>
+                `;
+                return;
+            }
 
-        state.searchResultSession = data.searchId;
-        renderMovieStudioResults(data, resultsArea);
-    } catch (err) {
-        resultsArea.innerHTML = `<div class="auth-error-alert" style="display: block;">Search error: ${escapeHtml(err.message)}</div>`;
-    } finally {
-        btn.disabled = false;
-    }
+            state.searchResultSession = data.searchId;
+            renderMovieStudioResults(data, resultsArea);
+        } catch (err) {
+            resultsArea.innerHTML = `<div class="auth-error-alert" style="display: block;">Search error: ${escapeHtml(err.message)}</div>`;
+        }
+    }, { lockKey: 'studioSearch' });
 }
 
 function renderMovieStudioResults(data, container) {
@@ -1424,8 +1505,8 @@ function renderMovieStudioResults(data, container) {
         <div class="chat-search-results-panel studio-panel-wrap">
             <div class="chat-search-header">
                 <div style="display: flex; justify-content: space-between; align-items: center; width: 100%; flex-wrap: wrap; gap: 8px;">
-                    <span>🎬 <strong>${escapeHtml(movieTitle)}</strong> ${movieYear ? `(${escapeHtml(movieYear)})` : ''} · <strong>${total} Available Releases</strong></span>
-                    <span class="chip best" style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-weight: 700;">⚡ 10Gbps Fast CDN</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('movie', 15, 'text-blue')} <span><strong>${escapeHtml(movieTitle)}</strong> ${movieYear ? `(${escapeHtml(movieYear)})` : ''} · <strong>${total} Available Releases</strong></span></span>
+                    <span class="chip best" style="background: rgba(16, 185, 129, 0.2); color: #34d399; font-weight: 700;">${tablerIcon('bolt', 12)} 10Gbps Fast CDN</span>
                 </div>
                 <span class="chat-search-hint">Click any release below to choose your desired format (Movies) or batch/episodes (Series):</span>
             </div>
@@ -1453,10 +1534,10 @@ function renderMovieStudioResults(data, container) {
                                             ${escapeHtml(titleText)}
                                         </div>
                                         <div class="chat-release-tags" style="display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 4px;">
-                                            <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">⚡ 10Gbps CDN</span>
+                                            <span class="badge" style="background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 700;">${tablerIcon('bolt', 12)} 10Gbps CDN</span>
                                             ${categories.slice(0, 3).map(c => `<span class="badge" style="background: var(--bg-surface-elevated); color: var(--text-secondary);">${escapeHtml(c)}</span>`).join('')}
                                             ${r.post_date ? `<span class="badge" style="background: var(--bg-surface-elevated); color: var(--text-muted);">${escapeHtml(r.post_date)}</span>` : ''}
-                                            ${isRecommended ? `<span class="badge rec">⭐ Recommended</span>` : ''}
+                                            ${isRecommended ? `<span class="badge rec">${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended</span>` : ''}
                                         </div>
                                         ${stars ? `<div style="font-size: 11px; color: var(--text-muted); text-overflow: ellipsis; overflow: hidden; white-space: nowrap;">Cast: ${escapeHtml(stars)}</div>` : ''}
                                     </div>
@@ -1489,7 +1570,7 @@ async function toggleStudioFormatSelector(optionIndex, targetUrl, rawTitle) {
     }
 
     drawer.style.display = 'block';
-    if (toggleBtn) toggleBtn.innerHTML = `▲ Close`;
+    if (toggleBtn) toggleBtn.innerHTML = `${tablerIcon('chevron-up', 14)} Close`;
 
     if (formatDetailsCache.has(targetUrl)) {
         renderDrawerContent(drawer, formatDetailsCache.get(targetUrl), targetUrl, rawTitle);
@@ -1559,7 +1640,7 @@ function renderDrawerContent(drawer, details, targetUrl, rawTitle) {
             <div class="chat-formats-panel" style="margin-top: 0; background: transparent; border: none; padding: 0;">
                 ${batches.length > 0 ? `
                     <div class="formats-section">
-                        <div class="formats-section-title">📦 Complete Season Batch Packs (Full Download)</div>
+                        <div class="formats-section-title">${tablerIcon('box', 15, 'text-blue')}<span>Complete Season Batch Packs (Full Download)</span></div>
                         <div class="formats-grid">
                             ${batches.map(b => {
                                 const actionKey = registerDrawerFormatAction({
@@ -1580,12 +1661,12 @@ function renderDrawerContent(drawer, details, targetUrl, rawTitle) {
                                         <div class="format-card-sub">
                                             <span class="badge ${b.resolution === '4K' ? 'codec' : 'res'}">${escapeHtml(b.resolution)}</span>
                                             ${b.fileSize ? `<span class="badge size">${escapeHtml(b.fileSize)}</span>` : ''}
-                                            ${isInLib ? `<span class="badge" style="background:rgba(234,179,8,0.15);color:#facc15;border:1px solid rgba(234,179,8,0.35);">⚠️ In Library</span>` : (b.isRecommended ? `<span class="badge rec">⭐ Recommended</span>` : '')}
+                                            ${isInLib ? `<span class="badge" style="background:rgba(234,179,8,0.15);color:#facc15;border:1px solid rgba(234,179,8,0.35);">${tablerIcon('alert', 12)} In Library</span>` : (b.isRecommended ? `<span class="badge rec">${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended</span>` : '')}
                                         </div>
                                     </div>
                                     ${isInLib ? `
                                     <button class="btn-download-format" disabled style="opacity:0.65;cursor:not-allowed;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.12);color:var(--text-muted);" title="Already in your Jellyfin Library">
-                                        ⚠️ In Library
+                                        ${tablerIcon('alert', 13)} In Library
                                     </button>
                                     ` : `
                                     <button class="btn-download-format ${b.isRecommended ? 'primary' : ''}" onclick="handleDrawerFormatClick('${actionKey}', this)">
@@ -1602,7 +1683,7 @@ function renderDrawerContent(drawer, details, targetUrl, rawTitle) {
 
                 ${episodes.length > 0 ? `
                     <div class="formats-section" style="margin-top: 12px;">
-                        <div class="formats-section-title">📺 Single Episodes (${episodes.length} Episodes Available)</div>
+                        <div class="formats-section-title">${tablerIcon('tv', 15)}<span>Single Episodes (${episodes.length} Episodes Available)</span></div>
                         <div class="episodes-grid">
                             ${episodes.map(ep => `
                                 <div class="episode-row-card ${ep.inLibrary ? 'in-library' : ''}">
@@ -1641,7 +1722,7 @@ function renderDrawerContent(drawer, details, targetUrl, rawTitle) {
     } else if (details.movieFormats && details.movieFormats.length > 0) {
         drawer.innerHTML = `
             <div class="chat-formats-panel" style="margin-top: 0; background: transparent; border: none; padding: 0;">
-                <div class="formats-section-title">⚡ Available Movie Qualities (Direct 10Gbps CDN)</div>
+                <div class="formats-section-title">${tablerIcon('bolt', 15)}<span>Available Movie Qualities (Direct 10Gbps CDN)</span></div>
                 <div class="formats-grid">
                     ${details.movieFormats.map(f => {
                         const isBroken = Boolean(f.isBroken || (window._brokenFormats && (window._brokenFormats.has(f.qualityKey) || window._brokenFormats.has(f.linkUrl))));
@@ -1662,13 +1743,13 @@ function renderDrawerContent(drawer, details, targetUrl, rawTitle) {
                                 <div class="format-card-sub">
                                     <span class="badge ${f.resolution === '4K' ? 'codec' : 'res'}">${escapeHtml(f.resolution)}</span>
                                     ${f.fileSize ? `<span class="badge size">${escapeHtml(f.fileSize)}</span>` : ''}
-                                    ${f.isRecommended && !isBroken ? `<span class="badge rec">⭐ Recommended</span>` : ''}
-                                    ${isBroken ? `<span class="badge badge-broken" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;">❌ Link Not Working</span>` : ''}
+                                    ${f.isRecommended && !isBroken ? `<span class="badge rec">${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended</span>` : ''}
+                                    ${isBroken ? `<span class="badge badge-broken" style="background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;">${tablerIcon('x', 12)} Link Not Working</span>` : ''}
                                 </div>
                             </div>
                             <button class="btn-download-format ${f.isRecommended && !isBroken ? 'primary' : ''} ${isBroken ? 'btn-broken' : ''}" ${isBroken ? 'disabled style="opacity:0.6;cursor:not-allowed;border-color:rgba(239,68,68,0.4);color:#f87171;"' : `onclick="handleDrawerFormatClick('${actionKey}', this)"`}>
                                 <svg class="tabler-icon" style="width:14px;height:14px;" viewBox="0 0 24 24"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                                ${isBroken ? '⚠️ Link Broken' : `Download ${escapeHtml(f.resolution)}`}
+                                ${isBroken ? `${tablerIcon('alert', 13)} Link Broken` : `Download ${escapeHtml(f.resolution)}`}
                             </button>
                         </div>
                         `;
@@ -1734,7 +1815,7 @@ async function validateDrawerFormats(drawer, details, targetUrl) {
                             const b = document.createElement('span');
                             b.className = 'badge badge-broken';
                             b.style.cssText = 'background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;';
-                            b.innerHTML = '❌ Link Not Working';
+                            b.innerHTML = `${tablerIcon('x', 12)} Link Not Working`;
                             sub.appendChild(b);
                         }
                     }
@@ -1747,7 +1828,7 @@ async function validateDrawerFormats(drawer, details, targetUrl) {
                         btn.style.cursor = 'not-allowed';
                         btn.style.borderColor = 'rgba(239,68,68,0.4)';
                         btn.style.color = '#f87171';
-                        btn.innerHTML = '⚠️ Link Broken';
+                        btn.innerHTML = `${tablerIcon('alert', 13)} Link Broken`;
                     }
                 }
             }
@@ -1761,7 +1842,7 @@ async function validateDrawerFormats(drawer, details, targetUrl) {
                 if (sub && !sub.querySelector('.badge.rec')) {
                     const rec = document.createElement('span');
                     rec.className = 'badge rec';
-                    rec.innerHTML = '⭐ Recommended';
+                    rec.innerHTML = `${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended`;
                     sub.appendChild(rec);
                 }
                 const btn = sugCard.querySelector('.btn-download-format');
@@ -1783,7 +1864,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
     if (btnElement) {
         btnElement.disabled = true;
         btnElement.dataset.origHtml = btnElement.innerHTML;
-        btnElement.innerHTML = `<span style="display:inline-block;animation:spin 0.8s linear infinite;">⏳</span> Queuing...`;
+        btnElement.innerHTML = `${tablerIcon('loader', 13, 'spin')} Queuing...`;
     }
 
     try {
@@ -1815,7 +1896,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
             }
             showToast(data.message || 'Download queued successfully!', 'success');
             if (btnElement) {
-                btnElement.innerHTML = `✅ Queued`;
+                btnElement.innerHTML = `${tablerIcon('check', 13)} Queued`;
                 btnElement.classList.remove('primary');
                 btnElement.classList.add('btn-queued-success');
             }
@@ -1840,7 +1921,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
 
                 if (btnElement) {
                     btnElement.disabled = true;
-                    btnElement.innerHTML = `⚠️ Broken (Try ${escapeHtml(suggestedRes)})`;
+                    btnElement.innerHTML = `${tablerIcon('alert', 13)} Broken (Try ${escapeHtml(suggestedRes)})`;
                     btnElement.classList.remove('primary');
                     btnElement.classList.add('btn-broken');
                     btnElement.style.opacity = '0.6';
@@ -1857,7 +1938,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
                             const brokenBadge = document.createElement('span');
                             brokenBadge.className = 'badge badge-broken';
                             brokenBadge.style.cssText = 'background: rgba(239, 68, 68, 0.2); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;';
-                            brokenBadge.innerHTML = '❌ Link Not Working';
+                            brokenBadge.innerHTML = `${tablerIcon('x', 12)} Link Not Working`;
                             sub.appendChild(brokenBadge);
                         }
                     }
@@ -1877,7 +1958,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
                                 const sugBadge = document.createElement('span');
                                 sugBadge.className = 'badge rec badge-suggested';
                                 sugBadge.style.cssText = 'background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); font-weight: 600; padding: 2px 7px; border-radius: 4px;';
-                                sugBadge.innerHTML = `⭐ Recommended: ${escapeHtml(suggestedRes)} Working`;
+                                sugBadge.innerHTML = `${tablerIcon('star', 12, '', 'fill:currentColor;')} Recommended: ${escapeHtml(suggestedRes)} Working`;
                                 cSub.appendChild(sugBadge);
                             }
                             const btn = c.querySelector('.btn-download-format');
@@ -1891,7 +1972,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
                 showToast(data.error || 'Media already exists in your Jellyfin library!', 'warning', 6000);
                 if (btnElement) {
                     btnElement.disabled = true;
-                    btnElement.innerHTML = `⚠️ In Library`;
+                    btnElement.innerHTML = `${tablerIcon('alert', 13)} In Library`;
                     btnElement.classList.remove('primary');
                 }
             } else {
@@ -1899,7 +1980,7 @@ async function triggerSpecificFormatDownload(targetUrl, qualityKey, customTitle,
                 showToast(errorMsg, 'error', 7000);
                 if (btnElement) {
                     btnElement.disabled = false;
-                    btnElement.innerHTML = `⚠️ Unavailable`;
+                    btnElement.innerHTML = `${tablerIcon('alert', 13)} Unavailable`;
                     setTimeout(() => {
                         if (btnElement && btnElement.dataset.origHtml) {
                             btnElement.innerHTML = btnElement.dataset.origHtml;
@@ -1957,6 +2038,39 @@ async function triggerStudioBulkSeasonDownload(season) {
 // ==========================================================================
 const downloadHistoryItemsMap = new Map();
 
+function formatDownloadDisplayTitle(title, type) {
+    if (!title) return 'Unknown Media';
+    let clean = title.trim();
+
+    // 1. Split on common delimiter pipes or release dashes
+    if (clean.includes('|')) clean = clean.split('|')[0].trim();
+    else if (clean.includes(' – ')) clean = clean.split(' – ')[0].trim();
+    else if (clean.includes(' — ')) clean = clean.split(' — ')[0].trim();
+
+    // 2. Cut off at standard scene/web quality keywords
+    const markerRegex = /\b(?:WEB-DL|BluRay|WEBRip|HDRip|HDTC|480p|720p|1080p|4K|Dual\s*Audio|x264|x265|HEVC|10Bit|NF\s*Series|Full\s*Movie|ALL\s*Episodes)\b/i;
+    const match = clean.match(markerRegex);
+    if (match && match.index > 2) clean = clean.substring(0, match.index).trim();
+
+    // 3. Remove language and audio descriptions: e.g. Hindi, English, (ORG 5.1), [Hindi...]
+    clean = clean.replace(/\[[^\]]*\]/g, ' ').trim();
+    clean = clean.replace(/\((?:ORG|DD|Hindi|English|Tamil|Telugu)[^)]*\)/gi, ' ').trim();
+    clean = clean.replace(/\b(?:Hindi|English|Tamil|Telugu|Dual\s*Audio|Multi\s*Audio|ORG|5\.1|7\.1)\b/gi, ' ').trim();
+
+    // 4. Clean any trailing non-word characters except a balanced closing parenthesis ')'
+    clean = clean.replace(/\s+/g, ' ').trim();
+    clean = clean.replace(/[\s\-_–—:]+$/, '').trim();
+
+    // If an opening parenthesis was left unclosed at the end, close it
+    const openCount = (clean.match(/\(/g) || []).length;
+    const closeCount = (clean.match(/\)/g) || []).length;
+    if (openCount > closeCount) {
+        clean = clean + ')'.repeat(openCount - closeCount);
+    }
+
+    return clean.length >= 2 ? clean : title.trim();
+}
+
 async function loadDownloadHistory(page = 1) {
     const tableBody = document.getElementById('downloadHistoryTableBody');
     if (!tableBody) return;
@@ -1994,39 +2108,6 @@ async function loadDownloadHistory(page = 1) {
             return;
         }
 
-function formatDownloadDisplayTitle(title, type) {
-    if (!title) return 'Unknown Media';
-    let clean = title.trim();
-
-    // 1. Split on common delimiter pipes or release dashes
-    if (clean.includes('|')) clean = clean.split('|')[0].trim();
-    else if (clean.includes(' – ')) clean = clean.split(' – ')[0].trim();
-    else if (clean.includes(' — ')) clean = clean.split(' — ')[0].trim();
-
-    // 2. Cut off at standard scene/web quality keywords
-    const markerRegex = /\b(?:WEB-DL|BluRay|WEBRip|HDRip|HDTC|480p|720p|1080p|4K|Dual\s*Audio|x264|x265|HEVC|10Bit|NF\s*Series|Full\s*Movie|ALL\s*Episodes)\b/i;
-    const match = clean.match(markerRegex);
-    if (match && match.index > 2) clean = clean.substring(0, match.index).trim();
-
-    // 3. Remove language and audio descriptions: e.g. Hindi, English, (ORG 5.1), [Hindi...]
-    clean = clean.replace(/\[[^\]]*\]/g, ' ').trim();
-    clean = clean.replace(/\((?:ORG|DD|Hindi|English|Tamil|Telugu)[^)]*\)/gi, ' ').trim();
-    clean = clean.replace(/\b(?:Hindi|English|Tamil|Telugu|Dual\s*Audio|Multi\s*Audio|ORG|5\.1|7\.1)\b/gi, ' ').trim();
-
-    // 4. Clean any trailing non-word characters except a balanced closing parenthesis ')'
-    clean = clean.replace(/\s+/g, ' ').trim();
-    clean = clean.replace(/[\s\-_–—:]+$/, '').trim();
-
-    // If an opening parenthesis was left unclosed at the end, close it
-    const openCount = (clean.match(/\(/g) || []).length;
-    const closeCount = (clean.match(/\)/g) || []).length;
-    if (openCount > closeCount) {
-        clean = clean + ')'.repeat(openCount - closeCount);
-    }
-
-    return clean.length >= 2 ? clean : title.trim();
-}
-
         tableBody.innerHTML = data.downloads.map(item => {
             downloadHistoryItemsMap.set(item.requestId, item);
             const isDownloading = item.status === 'downloading' || item.status === 'clicking';
@@ -2037,34 +2118,34 @@ function formatDownloadDisplayTitle(title, type) {
             let actionButtons = '';
             if (isDownloading) {
                 actionButtons = `
-                    <button class="btn-header" style="color: var(--accent-amber); padding: 3px 7px;" onclick="pauseDownload('${item.requestId}')" title="Pause Download">
+                    <button class="btn-header" style="color: var(--accent-amber); padding: 3px 7px;" onclick="pauseDownload('${item.requestId}', this)" title="Pause Download">
                         Pause
                     </button>
-                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}')" title="Cancel & Delete">
+                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}', this)" title="Cancel & Delete">
                         Cancel
                     </button>
                 `;
             } else if (isPaused) {
                 actionButtons = `
-                    <button class="btn-header" style="color: var(--accent-emerald); padding: 3px 7px;" onclick="resumeDownload('${item.requestId}')" title="Resume Download">
+                    <button class="btn-header" style="color: var(--accent-emerald); padding: 3px 7px;" onclick="resumeDownload('${item.requestId}', this)" title="Resume Download">
                         Resume
                     </button>
-                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}')" title="Cancel & Delete">
+                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}', this)" title="Cancel & Delete">
                         Delete
                     </button>
                 `;
             } else if (isFailed) {
                 actionButtons = `
-                    <button class="btn-header" style="color: var(--accent-blue); padding: 3px 7px;" onclick="retryDownload('${item.requestId}')" title="Retry Download">
+                    <button class="btn-header" style="color: var(--accent-blue); padding: 3px 7px;" onclick="retryDownload('${item.requestId}', this)" title="Retry Download">
                         Retry
                     </button>
-                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}')" title="Delete">
+                    <button class="btn-header" style="color: var(--accent-rose); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}', this)" title="Delete">
                         Delete
                     </button>
                 `;
             } else {
                 actionButtons = `
-                    <button class="btn-header" style="color: var(--text-muted); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}')" title="Remove Entry">
+                    <button class="btn-header" style="color: var(--text-muted); padding: 3px 7px;" onclick="cancelDownload('${item.requestId}', this)" title="Remove Entry">
                         Delete
                     </button>
                 `;
@@ -2089,9 +2170,10 @@ function formatDownloadDisplayTitle(title, type) {
                     </td>
                     <td style="color: var(--text-secondary); font-size: 11.5px;">${new Date(item.createdAt).toLocaleDateString()} ${new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</td>
                     <td style="text-align: right; white-space: nowrap;">
-                        <div style="display: inline-flex; gap: 4px;">
-                            <button class="btn-header" style="color: var(--accent-cyan); padding: 3px 7px;" onclick="openStreamInspector('${item.requestId}')" title="Inspect Stream Link Hops & Endpoints">
-                                🔍 Inspect
+                        <div style="display: inline-flex; gap: 4px; align-items: center;">
+                            <button class="btn-header" style="color: var(--accent-cyan); padding: 3px 7px; display: inline-flex; align-items: center; gap: 4px;" onclick="openStreamInspector('${item.requestId}', this)" title="Inspect Stream Link Hops & Endpoints">
+                                ${tablerIcon('search', 12)}
+                                <span>Inspect</span>
                             </button>
                             ${actionButtons}
                         </div>
@@ -2104,290 +2186,304 @@ function formatDownloadDisplayTitle(title, type) {
     }
 }
 
-async function pauseDownload(requestId) {
+async function pauseDownload(requestId, btnEl) {
     if (!requestId) return;
-    const data = await safeApiFetch(`/api/downloads/${requestId}/pause`, { method: 'POST' });
-    if (data.success) {
-        showToast('Download paused', 'info');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to pause download', 'error');
-    }
+    return withButtonLoading(btnEl, 'Pausing...', async () => {
+        const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}/pause`, { method: 'POST' });
+        if (data.success) {
+            showToast('Download paused', 'info');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to pause download', 'error');
+        }
+    }, { lockKey: `dl-action-${requestId}` });
 }
 
-async function resumeDownload(requestId) {
+async function resumeDownload(requestId, btnEl) {
     if (!requestId) return;
-    const data = await safeApiFetch(`/api/downloads/${requestId}/resume`, { method: 'POST' });
-    if (data.success) {
-        showToast('Download resumed', 'success');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to resume download', 'error');
-    }
+    return withButtonLoading(btnEl, 'Resuming...', async () => {
+        const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}/resume`, { method: 'POST' });
+        if (data.success) {
+            showToast('Download resumed', 'success');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to resume download', 'error');
+        }
+    }, { lockKey: `dl-action-${requestId}` });
 }
 
-async function retryDownload(requestId) {
+async function retryDownload(requestId, btnEl) {
     if (!requestId) return;
-    const data = await safeApiFetch(`/api/downloads/${requestId}/retry`, { method: 'POST' });
-    if (data.success) {
-        showToast('Download retry queued', 'info');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to retry download', 'error');
-    }
+    return withButtonLoading(btnEl, 'Retrying...', async () => {
+        const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}/retry`, { method: 'POST' });
+        if (data.success) {
+            showToast('Download retry queued', 'info');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to retry download', 'error');
+        }
+    }, { lockKey: `dl-action-${requestId}` });
 }
 
-async function cancelDownload(requestId) {
+async function cancelDownload(requestId, btnEl) {
     if (!requestId) return;
-    const item = downloadHistoryItemsMap.get(requestId);
-    const displayTitle = item ? formatDownloadDisplayTitle(item.title, item.type) : 'this download';
-    const message = item?.hasTempFile
-        ? `"${displayTitle}" has a downloaded or partial file in temp storage. Delete the file from disk to re-download from scratch, or only remove this entry from the list.`
-        : `Do you want to remove "${displayTitle}" from the list only, or also delete any temporary/partial file from temp storage so you can re-download from scratch?`;
+    return withButtonLoading(btnEl, 'Deleting...', async () => {
+        const item = downloadHistoryItemsMap.get(requestId);
+        const displayTitle = item ? formatDownloadDisplayTitle(item.title, item.type) : 'this download';
+        const message = item?.hasTempFile
+            ? `"${displayTitle}" has a downloaded or partial file in temp storage. Delete the file from disk to re-download from scratch, or only remove this entry from the list.`
+            : `Do you want to remove "${displayTitle}" from the list only, or also delete any temporary/partial file from temp storage so you can re-download from scratch?`;
 
-    const choice = await promptDeleteWithFileOption({
-        title: 'Delete Download',
-        message,
-        listOnlyLabel: 'Remove from List Only',
-        deleteFileLabel: 'Delete File & Remove'
-    });
-    if (!choice || choice === 'cancel') return;
+        const choice = await promptDeleteWithFileOption({
+            title: 'Delete Download',
+            message,
+            listOnlyLabel: 'Remove from List Only',
+            deleteFileLabel: 'Delete File & Remove'
+        });
+        if (!choice || choice === 'cancel') return;
 
-    const deleteFile = choice === 'delete-file';
-    const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}?deleteFile=${deleteFile}`, {
-        method: 'DELETE'
-    });
-    if (data.success) {
-        state.activeDownloads.delete(requestId);
-        renderActiveDownloads();
-        updateDownloadBadge();
-        showToast(data.message || (deleteFile ? 'Download removed and temp file deleted' : 'Download removed from list'), 'info');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to remove download', 'error');
-    }
+        const deleteFile = choice === 'delete-file';
+        const data = await safeApiFetch(`/api/downloads/${encodeURIComponent(requestId)}?deleteFile=${deleteFile}`, {
+            method: 'DELETE'
+        });
+        if (data.success) {
+            state.activeDownloads.delete(requestId);
+            renderActiveDownloads();
+            updateDownloadBadge();
+            showToast(data.message || (deleteFile ? 'Download removed and temp file deleted' : 'Download removed from list'), 'info');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to remove download', 'error');
+        }
+    }, { lockKey: `dl-action-${requestId}` });
 }
 
-async function clearFailedDownloads() {
-    const choice = await promptDeleteWithFileOption({
-        title: 'Clear Failed Downloads',
-        message: 'Do you want to remove failed download entries from the list only, or also delete their partial/temp files from disk?',
-        listOnlyLabel: 'Remove from List Only',
-        deleteFileLabel: 'Delete Files & Clear'
-    });
-    if (!choice || choice === 'cancel') return;
+async function clearFailedDownloads(btnEl) {
+    return withButtonLoading(btnEl, 'Clearing...', async () => {
+        const choice = await promptDeleteWithFileOption({
+            title: 'Clear Failed Downloads',
+            message: 'Do you want to remove failed download entries from the list only, or also delete their partial/temp files from disk?',
+            listOnlyLabel: 'Remove from List Only',
+            deleteFileLabel: 'Delete Files & Clear'
+        });
+        if (!choice || choice === 'cancel') return;
 
-    const deleteFile = choice === 'delete-file';
-    const data = await safeApiFetch(`/api/downloads/clear/failed?deleteFile=${deleteFile}`, {
-        method: 'DELETE'
-    });
-    if (data.success) {
-        showToast(data.message || 'Cleared failed downloads', 'info');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to clear failed downloads', 'error');
-    }
+        const deleteFile = choice === 'delete-file';
+        const data = await safeApiFetch(`/api/downloads/clear/failed?deleteFile=${deleteFile}`, {
+            method: 'DELETE'
+        });
+        if (data.success) {
+            showToast(data.message || 'Cleared failed downloads', 'info');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to clear failed downloads', 'error');
+        }
+    }, { lockKey: 'dl-clear-failed' });
 }
 
-async function clearAllDownloads() {
-    const choice = await promptDeleteWithFileOption({
-        title: 'Clear Download History',
-        message: 'This clears completed, failed, cancelled, and paused downloads (active downloads are not affected). Delete files from temp storage as well, or only clear the list?',
-        listOnlyLabel: 'Clear List Only',
-        deleteFileLabel: 'Delete Files & Clear'
-    });
-    if (!choice || choice === 'cancel') return;
+async function clearAllDownloads(btnEl) {
+    return withButtonLoading(btnEl, 'Clearing...', async () => {
+        const choice = await promptDeleteWithFileOption({
+            title: 'Clear Download History',
+            message: 'This clears completed, failed, cancelled, and paused downloads (active downloads are not affected). Delete files from temp storage as well, or only clear the list?',
+            listOnlyLabel: 'Clear List Only',
+            deleteFileLabel: 'Delete Files & Clear'
+        });
+        if (!choice || choice === 'cancel') return;
 
-    const deleteFile = choice === 'delete-file';
-    const data = await safeApiFetch(`/api/downloads/clear/all?deleteFile=${deleteFile}`, {
-        method: 'DELETE'
-    });
-    if (data.success) {
-        showToast(data.message || 'Cleared download history', 'info');
-        loadDownloadHistory();
-    } else {
-        showToast(data.error || 'Failed to clear download history', 'error');
-    }
+        const deleteFile = choice === 'delete-file';
+        const data = await safeApiFetch(`/api/downloads/clear/all?deleteFile=${deleteFile}`, {
+            method: 'DELETE'
+        });
+        if (data.success) {
+            showToast(data.message || 'Cleared download history', 'info');
+            await loadDownloadHistory();
+        } else {
+            showToast(data.error || 'Failed to clear download history', 'error');
+        }
+    }, { lockKey: 'dl-clear-all' });
 }
 
 // ==========================================================================
 // REQUESTED MEDIA LIST
 // ==========================================================================
-async function loadRequestedMedia() {
+async function loadRequestedMedia(btnEl) {
     const tableBody = document.getElementById('requestedMediaTableBody');
     if (!tableBody) return;
 
-    try {
-        const res = await fetch('/api/requested-media', { credentials: 'include' });
-        const data = await res.json();
-        const items = data.items || [];
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        try {
+            const res = await fetch('/api/requested-media', { credentials: 'include' });
+            const data = await res.json();
+            const items = data.items || [];
 
-        if (items.length === 0) {
-            tableBody.innerHTML = `
-                <tr>
-                    <td colspan="6" style="text-align:center; padding: 48px 20px;">
-                        <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;">
-                            <div style="width: 52px; height: 52px; border-radius: 50%; background: var(--bg-surface-elevated); border: 1px solid var(--border-medium); display: flex; align-items: center; justify-content: center; color: var(--accent-blue);">
-                                <svg class="tabler-icon" style="width:26px;height:26px;" viewBox="0 0 24 24"><path d="M19 4v16h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12z"/><path d="M19 16h-12a2 2 0 0 0 -2 2"/><path d="M9 8h6"/></svg>
+            if (items.length === 0) {
+                tableBody.innerHTML = `
+                    <tr>
+                        <td colspan="6" style="text-align:center; padding: 48px 20px;">
+                            <div style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px;">
+                                <div style="width: 52px; height: 52px; border-radius: 50%; background: var(--bg-surface-elevated); border: 1px solid var(--border-medium); display: flex; align-items: center; justify-content: center; color: var(--accent-blue);">
+                                    <svg class="tabler-icon" style="width:26px;height:26px;" viewBox="0 0 24 24"><path d="M19 4v16h-12a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12z"/><path d="M19 16h-12a2 2 0 0 0 -2 2"/><path d="M9 8h6"/></svg>
+                                </div>
+                                <div>
+                                    <div style="font-size: 15px; font-weight: 600; color: #fff;">No Requested Media Yet</div>
+                                    <div style="font-size: 12.5px; color: var(--text-secondary); max-width: 420px; margin: 6px auto 16px; line-height: 1.5;">
+                                        When members submit media requests on <a href="https://flick.pallabdev.in" target="_blank" style="color: var(--accent-blue); text-decoration: underline;">Flick</a>, they will appear here automatically with one-click download & rejection options.
+                                    </div>
+                                    <div style="display: flex; gap: 8px; justify-content: center; margin-top: 14px; flex-wrap: wrap;">
+                                        <button class="btn-header" onclick="syncRequestedMediaFromFlick()" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; font-size: 12.5px; color: var(--accent-blue); border-color: rgba(59,130,246,0.35);">
+                                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
+                                            Sync from Flick
+                                        </button>
+                                        <button class="btn-header" onclick="loadRequestedMedia(this)" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; font-size: 12.5px;">
+                                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
+                                            Check for Requests
+                                        </button>
+                                    </div>
+                                </div>
                             </div>
+                        </td>
+                    </tr>
+                `;
+                return;
+            }
+
+            tableBody.innerHTML = items.map(item => {
+                const posterSrc = item.posterUrl || KOBRA_POSTER_FALLBACK;
+                const safeTitle = escapeHtml(item.title);
+                const rawTitleEscaped = safeTitle.replace(/'/g, "\\'");
+                const safePosterEscaped = escapeHtml(item.posterUrl || '').replace(/'/g, "\\'");
+                const isDownloading = item.status === 'downloading';
+                const isInLibrary = item.status === 'inlibrary' || item.status === 'in_library';
+                const isRejected = item.status === 'rejected';
+                let statusBadgeClass = 'pending';
+                let statusLabel = item.status;
+                let statusDotClass = 'online';
+                let statusBadgeStyle = '';
+
+                if (item.status === 'approved') {
+                    statusBadgeClass = 'downloading';
+                    statusLabel = 'Approved';
+                    statusDotClass = 'online';
+                } else if (item.status === 'downloading') {
+                    statusBadgeClass = 'downloading';
+                    statusLabel = `${tablerIcon('bolt', 12)} <span>Downloading</span>`;
+                    statusDotClass = 'online';
+                } else if (isInLibrary) {
+                    statusBadgeClass = 'completed';
+                    statusLabel = `${tablerIcon('check', 12)} <span>In Library</span>`;
+                    statusDotClass = 'online';
+                } else if (isRejected) {
+                    statusBadgeClass = 'failed';
+                    statusLabel = 'Rejected';
+                    statusDotClass = 'offline';
+                } else {
+                    statusBadgeClass = 'pending';
+                    statusLabel = 'Pending Review';
+                    statusDotClass = 'warning';
+                    statusBadgeStyle = 'background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3);';
+                }
+
+                return `
+                <tr>
+                    <!-- Media Details with Poster -->
+                    <td style="padding: 10px 12px;">
+                        <div style="display: flex; align-items: center; gap: 12px;">
+                            <img src="${posterSrc}" alt="${safeTitle}" 
+                                 style="width: 38px; height: 54px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #18181b; border: 1px solid #262629;" 
+                                 onerror="this.onerror=null; this.src=KOBRA_POSTER_FALLBACK;" />
                             <div>
-                                <div style="font-size: 15px; font-weight: 600; color: #fff;">No Requested Media Yet</div>
-                                <div style="font-size: 12.5px; color: var(--text-secondary); max-width: 420px; margin: 6px auto 16px; line-height: 1.5;">
-                                    When members submit media requests on <a href="https://flick.pallabdev.in" target="_blank" style="color: var(--accent-blue); text-decoration: underline;">Flick</a>, they will appear here automatically with one-click download & rejection options.
+                                <div style="font-weight: 600; color: #fff; font-size: 13.5px; line-height: 1.3;">
+                                    ${safeTitle}
+                                    ${item.year ? `<span style="color: var(--text-muted); font-weight: 400; font-size: 12px; margin-left: 4px;">(${escapeHtml(item.year)})</span>` : ''}
                                 </div>
-                                <div style="display: flex; gap: 8px; justify-content: center; margin-top: 14px; flex-wrap: wrap;">
-                                    <button class="btn-header" onclick="syncRequestedMediaFromFlick()" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; font-size: 12.5px; color: var(--accent-blue); border-color: rgba(59,130,246,0.35);">
-                                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
-                                        Sync from Flick
-                                    </button>
-                                    <button class="btn-header" onclick="loadRequestedMedia()" style="display: inline-flex; align-items: center; gap: 6px; padding: 7px 16px; font-size: 12.5px;">
-                                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width:15px;height:15px;"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -5v5h5"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 5v-5h-5"/></svg>
-                                        Check for Requests
-                                    </button>
+                                <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
+                                    ${item.flickRequestId ? `
+                                        <span class="chip" style="background: rgba(59,130,246,0.12); color: #60a5fa; border: 1px solid rgba(59,130,246,0.25); font-size: 9.5px; padding: 1px 6px;">
+                                            Flick: ${escapeHtml(item.flickRequestId.slice(0, 14))}...
+                                        </span>
+                                    ` : `
+                                        <span class="chip" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 9.5px; padding: 1px 6px;">CineGrab</span>
+                                    `}
+                                    ${item.tmdbId ? `<span class="chip" style="background: rgba(245,158,11,0.1); color: #fbbf24; font-size: 9.5px; padding: 1px 5px;">TMDB ${item.tmdbId}</span>` : ''}
                                 </div>
+                                ${item.note ? `<div style="font-size: 11px; color: var(--text-muted); font-style: italic; margin-top: 3px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(item.note)}">“${escapeHtml(item.note)}”</div>` : ''}
                             </div>
                         </div>
                     </td>
-                </tr>
-            `;
-            return;
-        }
 
-        tableBody.innerHTML = items.map(item => {
-            const posterSrc = item.posterUrl || KOBRA_POSTER_FALLBACK;
-            const safeTitle = escapeHtml(item.title);
-            const rawTitleEscaped = safeTitle.replace(/'/g, "\\'");
-            const safePosterEscaped = escapeHtml(item.posterUrl || '').replace(/'/g, "\\'");
-            const isDownloading = item.status === 'downloading';
-            const isInLibrary = item.status === 'inlibrary' || item.status === 'in_library';
-            const isRejected = item.status === 'rejected';
-            let statusBadgeClass = 'pending';
-            let statusLabel = item.status;
-            let statusDotClass = 'online';
-            let statusBadgeStyle = '';
+                    <!-- Type -->
+                    <td>
+                        <span class="chip ${item.type === 'movie' ? 'quality' : 'best'}" style="text-transform: capitalize;">
+                            ${escapeHtml(item.type || 'movie')}
+                        </span>
+                    </td>
 
-            if (item.status === 'approved') {
-                statusBadgeClass = 'downloading';
-                statusLabel = 'Approved';
-                statusDotClass = 'online';
-            } else if (item.status === 'downloading') {
-                statusBadgeClass = 'downloading';
-                statusLabel = 'Downloading ⚡';
-                statusDotClass = 'online';
-            } else if (isInLibrary) {
-                statusBadgeClass = 'completed';
-                statusLabel = 'In Library 🎉';
-                statusDotClass = 'online';
-            } else if (isRejected) {
-                statusBadgeClass = 'failed';
-                statusLabel = 'Rejected';
-                statusDotClass = 'offline';
-            } else {
-                statusBadgeClass = 'pending';
-                statusLabel = 'Pending Review';
-                statusDotClass = 'warning';
-                statusBadgeStyle = 'background: rgba(245, 158, 11, 0.15); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.3);';
-            }
-
-            return `
-            <tr>
-                <!-- Media Details with Poster -->
-                <td style="padding: 10px 12px;">
-                    <div style="display: flex; align-items: center; gap: 12px;">
-                        <img src="${posterSrc}" alt="${safeTitle}" 
-                             style="width: 38px; height: 54px; border-radius: 5px; object-fit: cover; flex-shrink: 0; background: #18181b; border: 1px solid #262629;" 
-                             onerror="this.onerror=null; this.src=KOBRA_POSTER_FALLBACK;" />
-                        <div>
-                            <div style="font-weight: 600; color: #fff; font-size: 13.5px; line-height: 1.3;">
-                                ${safeTitle}
-                                ${item.year ? `<span style="color: var(--text-muted); font-weight: 400; font-size: 12px; margin-left: 4px;">(${escapeHtml(item.year)})</span>` : ''}
-                            </div>
-                            <div style="display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap;">
-                                ${item.flickRequestId ? `
-                                    <span class="chip" style="background: rgba(59,130,246,0.12); color: #60a5fa; border: 1px solid rgba(59,130,246,0.25); font-size: 9.5px; padding: 1px 6px;">
-                                        Flick: ${escapeHtml(item.flickRequestId.slice(0, 14))}...
-                                    </span>
-                                ` : `
-                                    <span class="chip" style="background: rgba(255,255,255,0.06); color: var(--text-muted); font-size: 9.5px; padding: 1px 6px;">CineGrab</span>
-                                `}
-                                ${item.tmdbId ? `<span class="chip" style="background: rgba(245,158,11,0.1); color: #fbbf24; font-size: 9.5px; padding: 1px 5px;">TMDB ${item.tmdbId}</span>` : ''}
-                            </div>
-                            ${item.note ? `<div style="font-size: 11px; color: var(--text-muted); font-style: italic; margin-top: 3px; max-width: 320px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="${escapeHtml(item.note)}">“${escapeHtml(item.note)}”</div>` : ''}
+                    <!-- Requester -->
+                    <td>
+                        <div style="font-size: 12.5px; font-weight: 500; color: #fff;">
+                            ${escapeHtml(item.userName || item.requestedBy || 'Member')}
                         </div>
-                    </div>
-                </td>
+                        ${item.userEmail ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(item.userEmail)}</div>` : ''}
+                    </td>
 
-                <!-- Type -->
-                <td>
-                    <span class="chip ${item.type === 'movie' ? 'quality' : 'best'}" style="text-transform: capitalize;">
-                        ${escapeHtml(item.type || 'movie')}
-                    </span>
-                </td>
+                    <!-- Status -->
+                    <td>
+                        <span class="status-badge ${statusBadgeClass}" ${statusBadgeStyle ? `style="${statusBadgeStyle}"` : ''}>
+                            <span class="status-dot ${statusDotClass}"></span>
+                            ${statusLabel}
+                        </span>
+                    </td>
 
-                <!-- Requester -->
-                <td>
-                    <div style="font-size: 12.5px; font-weight: 500; color: #fff;">
-                        ${escapeHtml(item.userName || item.requestedBy || 'Member')}
-                    </div>
-                    ${item.userEmail ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">${escapeHtml(item.userEmail)}</div>` : ''}
-                </td>
+                    <!-- Requested Date -->
+                    <td style="color: var(--text-secondary); font-size: 11.5px; white-space: nowrap;">
+                        <div>${new Date(item.createdAt).toLocaleDateString()}</div>
+                        <div style="color: var(--text-muted); font-size: 10.5px;">${new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
+                    </td>
 
-                <!-- Status -->
-                <td>
-                    <span class="status-badge ${statusBadgeClass}" ${statusBadgeStyle ? `style="${statusBadgeStyle}"` : ''}>
-                        <span class="status-dot ${statusDotClass}"></span>
-                        ${statusLabel}
-                    </span>
-                </td>
+                    <!-- Actions: Download (redirects to search) & Reject -->
+                    <td style="text-align: right; white-space: nowrap;">
+                        <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
+                            <!-- Download Button -> Redirects to /?search=Title -->
+                            ${!isInLibrary ? `
+                                <button class="btn-primary-action" id="btnDl_${item.id}" 
+                                        style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;" 
+                                        title="Search and select download format for this title"
+                                        onclick="redirectToSearchForRequest(${item.id}, '${rawTitleEscaped}', '${item.flickRequestId || ''}')">
+                                    <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
+                                    Download
+                                </button>
+                            ` : `
+                                <span style="font-size: 11.5px; color: var(--accent-emerald); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; margin-right: 4px;">
+                                    <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M5 12l5 5l10 -10"/></svg> Available
+                                </span>
+                            `}
 
-                <!-- Requested Date -->
-                <td style="color: var(--text-secondary); font-size: 11.5px; white-space: nowrap;">
-                    <div>${new Date(item.createdAt).toLocaleDateString()}</div>
-                    <div style="color: var(--text-muted); font-size: 10.5px;">${new Date(item.createdAt).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})}</div>
-                </td>
+                            <!-- Reject Action -->
+                            ${!isInLibrary && !isRejected ? `
+                                <button class="btn-header" 
+                                        style="color: var(--accent-rose); border-color: rgba(244,63,94,0.3); padding: 5px 9px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;" 
+                                        title="Decline request and notify member"
+                                        onclick="promptRejectRequest(${item.id}, '${rawTitleEscaped}', '${item.flickRequestId || ''}')">
+                                    <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg>
+                                    Reject
+                                </button>
+                            ` : ''}
 
-                <!-- Actions: Download (redirects to search) & Reject -->
-                <td style="text-align: right; white-space: nowrap;">
-                    <div style="display: inline-flex; align-items: center; gap: 6px; justify-content: flex-end;">
-                        <!-- Download Button -> Redirects to /?search=Title -->
-                        ${!isInLibrary ? `
-                            <button class="btn-primary-action" id="btnDl_${item.id}" 
-                                    style="padding: 5px 12px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 5px;" 
-                                    title="Search and select download format for this title"
-                                    onclick="redirectToSearchForRequest(${item.id}, '${rawTitleEscaped}', '${item.flickRequestId || ''}')">
-                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
-                                Download
+                            <!-- Delete button -->
+                            <button class="btn-header" style="color: var(--text-muted); padding: 5px 6px;" title="Remove from list" onclick="deleteRequestedMedia(${item.id}, '${rawTitleEscaped}', this)">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
                             </button>
-                        ` : `
-                            <span style="font-size: 11.5px; color: var(--accent-emerald); font-weight: 500; display: inline-flex; align-items: center; gap: 4px; margin-right: 4px;">
-                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width:14px;height:14px;"><path d="M5 12l5 5l10 -10"/></svg> Available
-                            </span>
-                        `}
-
-                        <!-- Reject Action -->
-                        ${!isInLibrary && !isRejected ? `
-                            <button class="btn-header" 
-                                    style="color: var(--accent-rose); border-color: rgba(244,63,94,0.3); padding: 5px 9px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;" 
-                                    title="Decline request and notify member"
-                                    onclick="promptRejectRequest(${item.id}, '${rawTitleEscaped}', '${item.flickRequestId || ''}')">
-                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg>
-                                Reject
-                            </button>
-                        ` : ''}
-
-                        <!-- Delete button -->
-                        <button class="btn-header" style="color: var(--text-muted); padding: 5px 6px;" title="Remove from list" onclick="deleteRequestedMedia(${item.id}, '${rawTitleEscaped}')">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
-                        </button>
-                    </div>
-                </td>
-            </tr>
-            `;
-        }).join('');
-    } catch (e) {
-        console.error('[LOAD-REQUESTED-MEDIA ERROR]:', e);
-        tableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color: var(--accent-rose);">Failed to load requests: ${escapeHtml(e?.message || 'Unknown error')}</td></tr>`;
-    }
+                        </div>
+                    </td>
+                </tr>
+                `;
+            }).join('');
+        } catch (e) {
+            console.error('[LOAD-REQUESTED-MEDIA ERROR]:', e);
+            tableBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color: var(--accent-rose);">Failed to load requests: ${escapeHtml(e?.message || 'Unknown error')}</td></tr>`;
+        }
+    }, { lockKey: 'load-requested-media' });
 }
 
 // --------------------------------------------------------------------------
@@ -2405,15 +2501,8 @@ window.redirectToSearchForRequest = redirectToSearchForRequest;
 
 async function triggerAutoDownloadForRequest(id) {
     const btn = document.getElementById(`btnAutoDl_${id}`);
-    const origHtml = btn ? btn.innerHTML : '';
-    if (btn) {
-        btn.disabled = true;
-        btn.innerHTML = `<span style="display:inline-block;animation:spin 0.8s linear infinite;">⏳</span> Searching...`;
-    }
-
-    showToast('Searching 10Gbps CDN servers for best release...', 'info');
-
-    try {
+    return withButtonLoading(btn, 'Searching...', async () => {
+        showToast('Searching 10Gbps CDN servers for best release...', 'info');
         const res = await fetch(`/api/requested-media/${id}/auto-download`, {
             method: 'POST',
             credentials: 'include'
@@ -2422,22 +2511,14 @@ async function triggerAutoDownloadForRequest(id) {
 
         if (data.success) {
             showToast(data.message || 'Download started! Status updated to Flick.', 'success', 6000);
-            if (btn) btn.innerHTML = `✅ Queued`;
-            loadRequestedMedia();
+            if (btn) btn.innerHTML = `${tablerIcon('check', 13)} Queued`;
+            await loadRequestedMedia();
         } else {
             showToast(data.message || 'No releases found automatically. Please try "Search & Pick".', 'warning', 6000);
-            if (btn) {
-                btn.disabled = false;
-                btn.innerHTML = origHtml;
-            }
         }
-    } catch (err) {
+    }, { lockKey: `req-auto-dl-${id}`, restore: false }).catch((err) => {
         showToast(err.message || 'Failed to auto-download', 'error');
-        if (btn) {
-            btn.disabled = false;
-            btn.innerHTML = origHtml;
-        }
-    }
+    });
 }
 
 function triggerSearchAndDownloadForRequest(id, title, type, flickRequestId, posterUrl, year, tmdbId) {
@@ -2467,20 +2548,20 @@ function promptRejectRequest(id, title, flickRequestId) {
             <div class="modal-title">Reject Media Request</div>
             <div class="modal-message" style="margin-bottom: 12px; font-size: 13px; line-height: 1.4;">
                 Decline request for <strong>"${escapeHtml(title)}"</strong>?
-                ${flickRequestId ? `<div style="font-size:11.5px; color:#60a5fa; margin-top:4px;">⚡ This will deliver a rejection webhook to Flick and automatically email the member with your reason.</div>` : ''}
+                ${flickRequestId ? `<div style="font-size:11.5px; color:#60a5fa; margin-top:4px; display:flex; align-items:center; gap:5px;">${tablerIcon('bolt', 13)} <span>This will deliver a rejection webhook to Flick and automatically email the member with your reason.</span></div>` : ''}
             </div>
 
             <div style="margin-bottom: 12px; text-align: left;">
                 <label style="font-size: 11px; color: var(--text-secondary); display: block; margin-bottom: 6px; font-weight: 600; text-transform: uppercase;">Quick Reason:</label>
                 <div style="display: flex; flex-direction: column; gap: 5px;">
-                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px;" onclick="document.getElementById('rejectNoteInput').value = 'Currently not available on streaming platforms or release indexers.'">
-                        🚫 Not released on streaming indexers yet
+                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('rejectNoteInput').value = 'Currently not available on streaming platforms or release indexers.'">
+                        ${tablerIcon('ban', 13, 'text-rose')} <span>Not released on streaming indexers yet</span>
                     </button>
-                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px;" onclick="document.getElementById('rejectNoteInput').value = 'No working 4K/HD streaming sources available at this time.'">
-                        📉 No working HD/4K sources available
+                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('rejectNoteInput').value = 'No working 4K/HD streaming sources available at this time.'">
+                        ${tablerIcon('trending-down', 13)} <span>No working HD/4K sources available</span>
                     </button>
-                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px;" onclick="document.getElementById('rejectNoteInput').value = 'Duplicate request - title is already queued or in library.'">
-                        📑 Duplicate request
+                    <button type="button" class="btn-header" style="text-align: left; padding: 6px 10px; font-size: 11.5px; display:flex; align-items:center; gap:6px;" onclick="document.getElementById('rejectNoteInput').value = 'Duplicate request - title is already queued or in library.'">
+                        ${tablerIcon('files', 13)} <span>Duplicate request</span>
                     </button>
                 </div>
             </div>
@@ -2503,82 +2584,75 @@ function promptRejectRequest(id, title, flickRequestId) {
 async function executeRejectRequest(id) {
     const note = document.getElementById('rejectNoteInput')?.value || '';
     const btn = document.getElementById('btnSubmitReject');
-    if (btn) {
-        btn.disabled = true;
-        btn.textContent = 'Rejecting...';
-    }
-
-    try {
-        const res = await fetch(`/api/requested-media/${id}/reject`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ note })
-        });
-        const data = await res.json();
-        if (data.success) {
-            showToast('Request rejected and user notified', 'info');
-            document.getElementById('rejectRequestModal')?.remove();
-            loadRequestedMedia();
-        } else {
-            showToast(data.error || 'Failed to reject request', 'error');
-            if (btn) {
-                btn.disabled = false;
-                btn.textContent = 'Reject & Notify';
+    return withButtonLoading(btn, 'Rejecting...', async () => {
+        try {
+            const res = await fetch(`/api/requested-media/${id}/reject`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ note })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showToast('Request rejected and user notified', 'info');
+                document.getElementById('rejectRequestModal')?.remove();
+                await loadRequestedMedia();
+            } else {
+                showToast(data.error || 'Failed to reject request', 'error');
             }
+        } catch (e) {
+            showToast(e.message || 'Network error', 'error');
         }
-    } catch (e) {
-        showToast(e.message || 'Network error', 'error');
-        if (btn) {
-            btn.disabled = false;
-            btn.textContent = 'Reject & Notify';
-        }
-    }
+    }, { lockKey: `req-reject-${id}` });
 }
 
-async function deleteRequestedMedia(id, title) {
-    const displayTitle = title ? `"${title}"` : 'this request';
-    const confirmed = await showConfirmModal({
-        title: 'Remove Request',
-        message: `Are you sure you want to remove ${displayTitle} from the requested media list?`,
-        confirmText: 'Delete',
-        type: 'danger'
-    });
-    if (!confirmed) return;
+async function deleteRequestedMedia(id, title, btnEl) {
+    return withButtonLoading(btnEl, '', async () => {
+        const displayTitle = title ? `"${title}"` : 'this request';
+        const confirmed = await showConfirmModal({
+            title: 'Remove Request',
+            message: `Are you sure you want to remove ${displayTitle} from the requested media list?`,
+            confirmText: 'Delete',
+            type: 'danger'
+        });
+        if (!confirmed) return;
 
-    try {
-        const res = await safeApiFetch(`/api/requested-media/${id}`, { method: 'DELETE' });
-        if (res && res.success) {
-            showToast('Request removed from list', 'info');
-            await loadRequestedMedia();
-        } else {
-            showToast(res?.error || 'Failed to remove request', 'error');
+        try {
+            const res = await safeApiFetch(`/api/requested-media/${id}`, { method: 'DELETE' });
+            if (res && res.success) {
+                showToast('Request removed from list', 'info');
+                await loadRequestedMedia();
+            } else {
+                showToast(res?.error || 'Failed to remove request', 'error');
+            }
+        } catch (e) {
+            showToast(e?.message || 'Error removing request', 'error');
         }
-    } catch (e) {
-        showToast(e?.message || 'Error removing request', 'error');
-    }
+    }, { lockKey: `req-del-${id}`, spinnerSize: 12 });
 }
 window.deleteRequestedMedia = deleteRequestedMedia;
 
-async function clearAllRequestedMedia() {
-    const confirmed = await showConfirmModal({
-        title: 'Clear Requested Media',
-        message: 'Are you sure you want to clear all tracked requested movies and series?',
-        confirmText: 'Clear Requests',
-        type: 'danger'
-    });
-    if (!confirmed) return;
-    try {
-        const res = await safeApiFetch('/api/requested-media/clear', { method: 'DELETE' });
-        if (res && res.success) {
-            showToast('Cleared all requested media', 'info');
-            await loadRequestedMedia();
-        } else {
-            showToast(res?.error || 'Failed to clear requests', 'error');
+async function clearAllRequestedMedia(btnEl) {
+    return withButtonLoading(btnEl, 'Clearing...', async () => {
+        const confirmed = await showConfirmModal({
+            title: 'Clear Requested Media',
+            message: 'Are you sure you want to clear all tracked requested movies and series?',
+            confirmText: 'Clear Requests',
+            type: 'danger'
+        });
+        if (!confirmed) return;
+        try {
+            const res = await safeApiFetch('/api/requested-media/clear', { method: 'DELETE' });
+            if (res && res.success) {
+                showToast('Cleared all requested media', 'info');
+                await loadRequestedMedia();
+            } else {
+                showToast(res?.error || 'Failed to clear requests', 'error');
+            }
+        } catch (e) {
+            showToast(e?.message || 'Error clearing requests', 'error');
         }
-    } catch (e) {
-        showToast(e?.message || 'Error clearing requests', 'error');
-    }
+    }, { lockKey: 'req-clear-all' });
 }
 window.clearAllRequestedMedia = clearAllRequestedMedia;
 
@@ -2873,7 +2947,7 @@ function renderJellyfinMediaCardHtml(item) {
                     <svg class="tabler-icon" style="width:28px;height:28px;" viewBox="0 0 24 24"><path d="M4 4m0 2a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2z"/><path d="M8 4l0 16"/><path d="M16 4l0 16"/><path d="M4 8l4 0"/><path d="M4 16l4 0"/><path d="M4 12l16 0"/><path d="M16 8l4 0"/><path d="M16 16l4 0"/></svg>
                     <span style="font-size: 11px; font-weight: 600; line-height: 1.3;">${escapeHtml(item.Name)}</span>
                 </div>
-                ${rating ? `<div class="jf-movie-rating-badge">★ ${rating}</div>` : ''}
+                ${rating ? `<div class="jf-movie-rating-badge">${tablerIcon('star', 11, '', 'color:#fbbf24;fill:#fbbf24;')} ${rating}</div>` : ''}
                 <div class="jf-type-badge ${isSeries ? 'series' : 'movie'}">${isSeries ? 'TV Show' : 'Movie'}</div>
             </div>
             <div class="jf-movie-info">
@@ -2908,84 +2982,86 @@ function renderJellyfinGrid(items) {
     grid.innerHTML = items.map(renderJellyfinMediaCardHtml).join('');
 }
 
-async function loadJellyfinLibrary(force = false) {
+async function loadJellyfinLibrary(force = false, btnEl = null) {
     const grid = document.getElementById('jfMoviesGrid');
     if (!grid) return;
 
-    if (force || cachedJellyfinMedia.all.length === 0) {
-        grid.innerHTML = `
-            <div style="text-align: center; color: var(--text-muted); padding: 40px; width: 100%; grid-column: 1 / -1;">
-                <div class="spinner" style="margin: 0 auto 12px; width: 28px; height: 28px; border: 2px solid var(--border-medium); border-top-color: var(--accent-cyan); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
-                Refreshing Jellyfin Library (Movies & TV Shows)...
-            </div>
-        `;
-    }
-
-    try {
-        const safeJson = async (url) => {
-            try {
-                const r = await fetch(url, { credentials: 'include' });
-                return await r.json();
-            } catch (e) {
-                return { items: [], connected: false, error: e?.message || 'Request failed' };
-            }
-        };
-
-        const [moviesRes, seriesRes] = await Promise.all([
-            safeJson('/api/jellyfin/movies'),
-            safeJson('/api/jellyfin/series')
-        ]);
-
-        const movies = (moviesRes.items || []).map(m => ({ ...m, Type: m.Type || 'Movie' }));
-        const series = (seriesRes.items || []).map(s => ({ ...s, Type: s.Type || 'Series' }));
-        const connectionError = moviesRes.error || seriesRes.error;
-        const isConnected = moviesRes.connected !== false && seriesRes.connected !== false && !connectionError;
-
-        cachedJellyfinMedia.movies = movies;
-        cachedJellyfinMedia.series = series;
-        cachedJellyfinMedia.all = [...series, ...movies];
-
-        // Update tab badges
-        const tabAll = document.getElementById('tabCountAll');
-        const tabMovies = document.getElementById('tabCountMovies');
-        const tabSeries = document.getElementById('tabCountSeries');
-        if (tabAll) tabAll.textContent = cachedJellyfinMedia.all.length;
-        if (tabMovies) tabMovies.textContent = movies.length;
-        if (tabSeries) tabSeries.textContent = series.length;
-
-        const totalEl = document.getElementById('jfTotalCount');
-        const moviesEl = document.getElementById('jfMoviesCount');
-        const seriesEl = document.getElementById('jfSeriesCount');
-        if (totalEl) totalEl.textContent = cachedJellyfinMedia.all.length;
-        if (moviesEl) moviesEl.textContent = movies.length;
-        if (seriesEl) seriesEl.textContent = series.length;
-
-        updateJellyfinConnectionPill(isConnected, connectionError);
-
-        if (!isConnected && cachedJellyfinMedia.all.length === 0) {
+    return withButtonLoading(btnEl, 'Refreshing...', async () => {
+        if (force || cachedJellyfinMedia.all.length === 0) {
             grid.innerHTML = `
-                <div style="text-align: center; color: var(--text-muted); padding: 48px 20px; width: 100%; grid-column: 1 / -1;">
-                    <div style="font-size: 15px; font-weight: 600; color: var(--accent-rose); margin-bottom: 6px;">Jellyfin Connection Failed</div>
-                    <div style="font-size: 12.5px; color: var(--text-secondary); max-width: 460px; margin: 0 auto 14px;">${escapeHtml(connectionError || 'Unable to fetch items from Jellyfin server.')}</div>
-                    <button class="btn-header" onclick="loadJellyfinLibrary(true)">Retry</button>
+                <div style="text-align: center; color: var(--text-muted); padding: 40px; width: 100%; grid-column: 1 / -1;">
+                    <div class="spinner" style="margin: 0 auto 12px; width: 28px; height: 28px; border: 2px solid var(--border-medium); border-top-color: var(--accent-cyan); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+                    Refreshing Jellyfin Library (Movies & TV Shows)...
                 </div>
             `;
-            return;
         }
 
-        // Render current filter view
-        let currentList = cachedJellyfinMedia.all;
-        if (currentJellyfinFilter === 'movies') currentList = cachedJellyfinMedia.movies;
-        if (currentJellyfinFilter === 'series') currentList = cachedJellyfinMedia.series;
+        try {
+            const safeJson = async (url) => {
+                try {
+                    const r = await fetch(url, { credentials: 'include' });
+                    return await r.json();
+                } catch (e) {
+                    return { items: [], connected: false, error: e?.message || 'Request failed' };
+                }
+            };
 
-        renderJellyfinGrid(currentList);
-    } catch (err) {
-        grid.innerHTML = `
-            <div style="text-align: center; color: var(--accent-rose); padding: 40px; width: 100%; grid-column: 1 / -1;">
-                Failed to load Jellyfin library: ${escapeHtml(err.message)}
-            </div>
-        `;
-    }
+            const [moviesRes, seriesRes] = await Promise.all([
+                safeJson('/api/jellyfin/movies'),
+                safeJson('/api/jellyfin/series')
+            ]);
+
+            const movies = (moviesRes.items || []).map(m => ({ ...m, Type: m.Type || 'Movie' }));
+            const series = (seriesRes.items || []).map(s => ({ ...s, Type: s.Type || 'Series' }));
+            const connectionError = moviesRes.error || seriesRes.error;
+            const isConnected = moviesRes.connected !== false && seriesRes.connected !== false && !connectionError;
+
+            cachedJellyfinMedia.movies = movies;
+            cachedJellyfinMedia.series = series;
+            cachedJellyfinMedia.all = [...series, ...movies];
+
+            // Update tab badges
+            const tabAll = document.getElementById('tabCountAll');
+            const tabMovies = document.getElementById('tabCountMovies');
+            const tabSeries = document.getElementById('tabCountSeries');
+            if (tabAll) tabAll.textContent = cachedJellyfinMedia.all.length;
+            if (tabMovies) tabMovies.textContent = movies.length;
+            if (tabSeries) tabSeries.textContent = series.length;
+
+            const totalEl = document.getElementById('jfTotalCount');
+            const moviesEl = document.getElementById('jfMoviesCount');
+            const seriesEl = document.getElementById('jfSeriesCount');
+            if (totalEl) totalEl.textContent = cachedJellyfinMedia.all.length;
+            if (moviesEl) moviesEl.textContent = movies.length;
+            if (seriesEl) seriesEl.textContent = series.length;
+
+            updateJellyfinConnectionPill(isConnected, connectionError);
+
+            if (!isConnected && cachedJellyfinMedia.all.length === 0) {
+                grid.innerHTML = `
+                    <div style="text-align: center; color: var(--text-muted); padding: 48px 20px; width: 100%; grid-column: 1 / -1;">
+                        <div style="font-size: 15px; font-weight: 600; color: var(--accent-rose); margin-bottom: 6px;">Jellyfin Connection Failed</div>
+                        <div style="font-size: 12.5px; color: var(--text-secondary); max-width: 460px; margin: 0 auto 14px;">${escapeHtml(connectionError || 'Unable to fetch items from Jellyfin server.')}</div>
+                        <button class="btn-header" onclick="loadJellyfinLibrary(true, this)">Retry</button>
+                    </div>
+                `;
+                return;
+            }
+
+            // Render current filter view
+            let currentList = cachedJellyfinMedia.all;
+            if (currentJellyfinFilter === 'movies') currentList = cachedJellyfinMedia.movies;
+            if (currentJellyfinFilter === 'series') currentList = cachedJellyfinMedia.series;
+
+            renderJellyfinGrid(currentList);
+        } catch (err) {
+            grid.innerHTML = `
+                <div style="text-align: center; color: var(--accent-rose); padding: 40px; width: 100%; grid-column: 1 / -1;">
+                    Failed to load Jellyfin library: ${escapeHtml(err.message)}
+                </div>
+            `;
+        }
+    }, { lockKey: 'load-jf-library' });
 }
 
 function handleJellyfinSearchInput(val) {
@@ -3065,10 +3141,10 @@ async function performJellyfinLookup(query) {
     }
 }
 
-function checkJellyfinItem() {
+function checkJellyfinItem(btnEl = null) {
     const input = document.getElementById('jfCheckInput');
     if (!input) return;
-    performJellyfinLookup(input.value);
+    return withButtonLoading(btnEl, 'Checking...', () => performJellyfinLookup(input.value), { lockKey: 'jf-check-item' });
 }
 
 // ==========================================================================
@@ -3261,58 +3337,60 @@ async function submitBotPassword() {
 // ==========================================================================
 let adminUsersList = [];
 
-async function loadAdminUsers() {
+async function loadAdminUsers(btnEl = null) {
     const tableBody = document.getElementById('adminUsersTableBody');
     if (!tableBody) return;
 
-    try {
-        const data = await safeApiFetch('/api/admin/users');
-        if (!data.users) {
-            throw new Error(data.error || 'Failed to fetch user list');
-        }
-        adminUsersList = data.users;
-        if (adminUsersList.length === 0) {
-            tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color: var(--text-muted); padding: 24px;">No registered users found</td></tr>`;
-            return;
-        }
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        try {
+            const data = await safeApiFetch('/api/admin/users');
+            if (!data.users) {
+                throw new Error(data.error || 'Failed to fetch user list');
+            }
+            adminUsersList = data.users;
+            if (adminUsersList.length === 0) {
+                tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color: var(--text-muted); padding: 24px;">No registered users found</td></tr>`;
+                return;
+            }
 
-        tableBody.innerHTML = adminUsersList.map(u => {
-            const isSelf = u.id === state.user.id;
-            const roleBadgeClass = u.role === 'admin' ? 'best' : u.role === 'mod' ? 'quality' : 'source';
-            const roleLabel = u.role === 'admin' ? 'Admin' : u.role === 'mod' ? 'Mod' : 'User';
+            tableBody.innerHTML = adminUsersList.map(u => {
+                const isSelf = u.id === state.user.id;
+                const roleBadgeClass = u.role === 'admin' ? 'best' : u.role === 'mod' ? 'quality' : 'source';
+                const roleLabel = u.role === 'admin' ? 'Admin' : u.role === 'mod' ? 'Mod' : 'User';
 
-            return `
-            <tr>
-                <td style="font-weight: 600; color: #fff;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <div class="user-avatar" style="width: 26px; height: 26px; font-size: 11px; flex-shrink: 0;">${escapeHtml((u.name || 'U').charAt(0).toUpperCase())}</div>
-                        <span>${escapeHtml(u.name)}</span>
-                        ${isSelf ? '<span class="chip" style="font-size: 9px; padding: 0 4px; background: rgba(56,139,253,0.15); color: #58a6ff;">You</span>' : ''}
-                    </div>
-                </td>
-                <td style="color: var(--text-secondary); font-size: 12.5px;">${escapeHtml(u.email)}</td>
-                <td><span class="chip ${roleBadgeClass}" style="font-weight: 600; font-size: 11px;">${roleLabel}</span></td>
-                <td style="color: var(--text-muted); font-size: 11.5px;">${new Date(u.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</td>
-                <td style="text-align: right;">
-                    <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
-                        <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="openEditUserModal(${u.id})">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>
-                            Edit
-                        </button>
-                        ${!isSelf ? `
-                        <button class="btn-header" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="deleteAdminUser(${u.id})">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
-                            Delete
-                        </button>
-                        ` : ''}
-                    </div>
-                </td>
-            </tr>
-            `;
-        }).join('');
-    } catch (err) {
-        tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color: var(--accent-rose); padding: 20px;">Failed to load users: ${escapeHtml(err.message)}</td></tr>`;
-    }
+                return `
+                <tr>
+                    <td style="font-weight: 600; color: #fff;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <div class="user-avatar" style="width: 26px; height: 26px; font-size: 11px; flex-shrink: 0;">${escapeHtml((u.name || 'U').charAt(0).toUpperCase())}</div>
+                            <span>${escapeHtml(u.name)}</span>
+                            ${isSelf ? '<span class="chip" style="font-size: 9px; padding: 0 4px; background: rgba(56,139,253,0.15); color: #58a6ff;">You</span>' : ''}
+                        </div>
+                    </td>
+                    <td style="color: var(--text-secondary); font-size: 12.5px;">${escapeHtml(u.email)}</td>
+                    <td><span class="chip ${roleBadgeClass}" style="font-weight: 600; font-size: 11px;">${roleLabel}</span></td>
+                    <td style="color: var(--text-muted); font-size: 11.5px;">${new Date(u.createdAt).toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })}</td>
+                    <td style="text-align: right;">
+                        <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
+                            <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="openEditUserModal(${u.id})">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>
+                                Edit
+                            </button>
+                            ${!isSelf ? `
+                            <button class="btn-header" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="deleteAdminUser(${u.id}, this)">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+                                Delete
+                            </button>
+                            ` : ''}
+                        </div>
+                    </td>
+                </tr>
+                `;
+            }).join('');
+        } catch (err) {
+            tableBody.innerHTML = `<tr><td colspan="5" style="text-align:center; color: var(--accent-rose); padding: 20px;">Failed to load users: ${escapeHtml(err.message)}</td></tr>`;
+        }
+    }, { lockKey: 'admin-load-users' });
 }
 
 async function openEditUserModal(userId) {
@@ -3458,7 +3536,7 @@ window.openEditUserModal = openEditUserModal;
 window.closeEditUserModal = closeEditUserModal;
 window.saveEditUser = saveEditUser;
 
-async function addAdminUser() {
+async function addAdminUser(btnEl = null) {
     const name = document.getElementById('adminNewName')?.value.trim();
     const email = document.getElementById('adminNewEmail')?.value.trim();
     const password = document.getElementById('adminNewPass')?.value.trim();
@@ -3469,46 +3547,50 @@ async function addAdminUser() {
         return;
     }
 
-    try {
-        const data = await safeApiFetch('/api/admin/users', {
-            method: 'POST',
-            body: JSON.stringify({ name, email, password, role })
-        });
-        if (data.success) {
-            showToast(`User ${name} created (${role})`, 'success');
-            document.getElementById('adminNewName').value = '';
-            document.getElementById('adminNewEmail').value = '';
-            document.getElementById('adminNewPass').value = '';
-            loadAdminUsers();
-        } else {
-            showToast(data.error || 'Failed to add user', 'error');
+    return withButtonLoading(btnEl, 'Creating...', async () => {
+        try {
+            const data = await safeApiFetch('/api/admin/users', {
+                method: 'POST',
+                body: JSON.stringify({ name, email, password, role })
+            });
+            if (data.success) {
+                showToast(`User ${name} created (${role})`, 'success');
+                document.getElementById('adminNewName').value = '';
+                document.getElementById('adminNewEmail').value = '';
+                document.getElementById('adminNewPass').value = '';
+                await loadAdminUsers();
+            } else {
+                showToast(data.error || 'Failed to add user', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: 'admin-add-user' });
 }
 
-async function deleteAdminUser(id) {
-    const confirmed = await showConfirmModal({
-        title: 'Delete User Account',
-        message: 'Are you sure you want to permanently delete this user?',
-        confirmText: 'Delete User',
-        type: 'danger'
-    });
-    if (!confirmed) return;
-    try {
-        const data = await safeApiFetch(`/api/admin/users/${id}`, {
-            method: 'DELETE'
+async function deleteAdminUser(id, btnEl = null) {
+    return withButtonLoading(btnEl, 'Deleting...', async () => {
+        const confirmed = await showConfirmModal({
+            title: 'Delete User Account',
+            message: 'Are you sure you want to permanently delete this user?',
+            confirmText: 'Delete User',
+            type: 'danger'
         });
-        if (data.success) {
-            showToast('User deleted', 'success');
-            loadAdminUsers();
-        } else {
-            showToast(data.error || 'Failed to delete user', 'error');
+        if (!confirmed) return;
+        try {
+            const data = await safeApiFetch(`/api/admin/users/${id}`, {
+                method: 'DELETE'
+            });
+            if (data.success) {
+                showToast('User deleted', 'success');
+                await loadAdminUsers();
+            } else {
+                showToast(data.error || 'Failed to delete user', 'error');
+            }
+        } catch (err) {
+            showToast(err.message || 'Failed to delete user', 'error');
         }
-    } catch (err) {
-        showToast(err.message || 'Failed to delete user', 'error');
-    }
+    }, { lockKey: `admin-del-user-${id}` });
 }
 
 // ─── ADMIN SCRAPER SOURCES MANAGEMENT ───
@@ -3531,76 +3613,78 @@ function switchAdminSubTab(tab) {
     }
 }
 
-async function loadAdminSources() {
+async function loadAdminSources(btnEl = null) {
     const tableBody = document.getElementById('adminSourcesTableBody');
     const countBadge = document.getElementById('adminSourcesCountBadge');
     if (!tableBody) return;
 
-    try {
-        const res = await fetch('/api/admin/sources', { credentials: 'include' });
-        const data = await res.json();
-        adminSourcesList = data.sources || [];
-        if (countBadge) countBadge.textContent = adminSourcesList.length;
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        try {
+            const res = await fetch('/api/admin/sources', { credentials: 'include' });
+            const data = await res.json();
+            adminSourcesList = data.sources || [];
+            if (countBadge) countBadge.textContent = adminSourcesList.length;
 
-        if (adminSourcesList.length === 0) {
-            tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 24px;">No scraper sources configured</td></tr>`;
-            return;
+            if (adminSourcesList.length === 0) {
+                tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--text-muted); padding: 24px;">No scraper sources configured</td></tr>`;
+                return;
+            }
+
+            tableBody.innerHTML = adminSourcesList.map(s => {
+                const isEnabled = Boolean(s.enabled);
+                const typeLabel = s.type === 'hdhub4u' ? 'HDHub4u Mirror' : (s.type === 'modlist' ? 'Modlist Directory' : (s.type === 'vegamovies' ? 'Vegamovies Mirror' : 'Custom'));
+                const typeChipClass = s.type === 'hdhub4u' ? 'quality' : (s.type === 'modlist' ? 'best' : (s.type === 'vegamovies' ? 'source' : ''));
+
+                return `
+                <tr>
+                    <td style="width: 50px; text-align: center;">
+                        <label class="toggle-switch">
+                            <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="handleSourceToggleChange(this, ${s.id})">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </td>
+                    <td style="font-weight: 600; color: #fff; font-size: 13px; width: 60px;">#${s.priority || 1}</td>
+                    <td style="font-weight: 600; color: #fff; white-space: nowrap;">
+                        <div style="display: flex; align-items: center; gap: 8px;">
+                            <span>${escapeHtml(s.name)}</span>
+                            <span class="chip source-disabled-badge" style="display: ${isEnabled ? 'none' : 'inline-block'}; font-size: 9px; padding: 0 4px; background: rgba(239,68,68,0.15); color: #ef4444;">Disabled</span>
+                        </div>
+                    </td>
+                    <td style="white-space: nowrap;"><span class="chip ${typeChipClass}" style="font-weight: 600; font-size: 11px; white-space: nowrap;">${typeLabel}</span></td>
+                    <td style="white-space: nowrap;">
+                        <a href="${escapeHtml(s.baseUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--accent-cyan); text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">
+                            ${escapeHtml(s.baseUrl)}
+                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 11px; height: 11px;"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
+                        </a>
+                    </td>
+                    <td style="white-space: nowrap;">
+                        <span id="sourcePingBadge_${s.id}" class="chip" style="font-size: 11px; background: rgba(255,255,255,0.06); color: var(--text-muted); white-space: nowrap;">
+                            Ready to test
+                        </span>
+                    </td>
+                    <td style="text-align: right; white-space: nowrap;">
+                        <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
+                            <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="testAdminSource('${escapeHtml(s.baseUrl).replace(/'/g, "\\'")}', '${s.type}', this, 'sourcePingBadge_${s.id}')">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M12 18l.01 0"/><path d="M9.172 15.172a4 4 0 0 1 5.656 0"/><path d="M6.343 12.343a8 8 0 0 1 11.314 0"/><path d="M3.515 9.515c4.686 -4.687 12.284 -4.687 17 0"/></svg>
+                                Ping
+                            </button>
+                            <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="openEditSourceModal(${s.id})">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>
+                                Edit
+                            </button>
+                            <button class="btn-header" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="deleteAdminSource(${s.id}, this)">
+                                <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
+                                Delete
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+                `;
+            }).join('');
+        } catch (err) {
+            tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--accent-rose); padding: 20px;">Failed to load sources: ${escapeHtml(err.message)}</td></tr>`;
         }
-
-        tableBody.innerHTML = adminSourcesList.map(s => {
-            const isEnabled = Boolean(s.enabled);
-            const typeLabel = s.type === 'hdhub4u' ? 'HDHub4u Mirror' : (s.type === 'modlist' ? 'Modlist Directory' : (s.type === 'vegamovies' ? 'Vegamovies Mirror' : 'Custom'));
-            const typeChipClass = s.type === 'hdhub4u' ? 'quality' : (s.type === 'modlist' ? 'best' : (s.type === 'vegamovies' ? 'source' : ''));
-
-            return `
-            <tr>
-                <td style="width: 50px; text-align: center;">
-                    <label class="toggle-switch">
-                        <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="handleSourceToggleChange(this, ${s.id})">
-                        <span class="toggle-slider"></span>
-                    </label>
-                </td>
-                <td style="font-weight: 600; color: #fff; font-size: 13px; width: 60px;">#${s.priority || 1}</td>
-                <td style="font-weight: 600; color: #fff; white-space: nowrap;">
-                    <div style="display: flex; align-items: center; gap: 8px;">
-                        <span>${escapeHtml(s.name)}</span>
-                        <span class="chip source-disabled-badge" style="display: ${isEnabled ? 'none' : 'inline-block'}; font-size: 9px; padding: 0 4px; background: rgba(239,68,68,0.15); color: #ef4444;">Disabled</span>
-                    </div>
-                </td>
-                <td style="white-space: nowrap;"><span class="chip ${typeChipClass}" style="font-weight: 600; font-size: 11px; white-space: nowrap;">${typeLabel}</span></td>
-                <td style="white-space: nowrap;">
-                    <a href="${escapeHtml(s.baseUrl)}" target="_blank" rel="noopener noreferrer" style="color: var(--accent-cyan); text-decoration: none; font-size: 12px; display: inline-flex; align-items: center; gap: 4px;">
-                        ${escapeHtml(s.baseUrl)}
-                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 11px; height: 11px;"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6"/><path d="M11 13l9 -9"/><path d="M15 4h5v5"/></svg>
-                    </a>
-                </td>
-                <td style="white-space: nowrap;">
-                    <span id="sourcePingBadge_${s.id}" class="chip" style="font-size: 11px; background: rgba(255,255,255,0.06); color: var(--text-muted); white-space: nowrap;">
-                        Ready to test
-                    </span>
-                </td>
-                <td style="text-align: right; white-space: nowrap;">
-                    <div style="display: inline-flex; gap: 6px; align-items: center; justify-content: flex-end;">
-                        <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="testAdminSource('${escapeHtml(s.baseUrl).replace(/'/g, "\\'")}', '${s.type}', this, 'sourcePingBadge_${s.id}')">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M12 18l.01 0"/><path d="M9.172 15.172a4 4 0 0 1 5.656 0"/><path d="M6.343 12.343a8 8 0 0 1 11.314 0"/><path d="M3.515 9.515c4.686 -4.687 12.284 -4.687 17 0"/></svg>
-                            Ping
-                        </button>
-                        <button class="btn-header" style="padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="openEditSourceModal(${s.id})">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/></svg>
-                            Edit
-                        </button>
-                        <button class="btn-header" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px; display: inline-flex; align-items: center; gap: 4px;" onclick="deleteAdminSource(${s.id})">
-                            <svg class="tabler-icon" viewBox="0 0 24 24" style="width: 12px; height: 12px;"><path d="M4 7l16 0"/><path d="M10 11l0 6"/><path d="M14 11l0 6"/><path d="M5 7l1 12a2 2 0 0 0 2 2h8a2 2 0 0 0 2 -2l1 -12"/><path d="M9 7v-3a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v3"/></svg>
-                            Delete
-                        </button>
-                    </div>
-                </td>
-            </tr>
-            `;
-        }).join('');
-    } catch (err) {
-        tableBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color: var(--accent-rose); padding: 20px;">Failed to load sources: ${escapeHtml(err.message)}</td></tr>`;
-    }
+    }, { lockKey: 'admin-load-sources' });
 }
 
 async function handleSourceToggleChange(inputEl, id) {
@@ -3634,46 +3718,45 @@ async function handleSourceToggleChange(inputEl, id) {
 
 async function testAdminSource(url, type, btnEl, badgeId) {
     const badge = document.getElementById(badgeId);
-    if (badge) {
-        badge.innerHTML = `<span class="spinner" style="width:10px;height:10px;display:inline-block;margin-right:4px;"></span> Testing...`;
-        badge.style.background = `rgba(255,255,255,0.08)`;
-        badge.style.color = `var(--text-muted)`;
-    }
-    if (btnEl) btnEl.disabled = true;
-
-    try {
-        const res = await fetch('/api/admin/sources/test', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ url, type })
-        });
-        const data = await res.json();
+    return withButtonLoading(btnEl, 'Pinging...', async () => {
         if (badge) {
-            const isOnline = Boolean(data.ok === true || data.success === true || data.status === 'online' || data.status === 'ok' || (data.statusCode >= 200 && data.statusCode < 400));
-            const latency = data.latencyMs ?? data.latency_ms ?? 0;
-            if (isOnline) {
-                const color = latency < 800 ? '#10b981' : (latency < 2500 ? '#f59e0b' : '#38bdf8');
-                badge.style.background = `rgba(16, 185, 129, 0.15)`;
-                badge.style.color = color;
-                badge.style.border = `1px solid rgba(16, 185, 129, 0.3)`;
-                badge.innerHTML = `✓ Online ${latency}ms`;
-            } else {
+            badge.innerHTML = `${tablerIcon('loader', 11, 'spin')} Testing...`;
+            badge.style.background = `rgba(255,255,255,0.08)`;
+            badge.style.color = `var(--text-muted)`;
+        }
+
+        try {
+            const res = await fetch('/api/admin/sources/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ url, type })
+            });
+            const data = await res.json();
+            if (badge) {
+                const isOnline = Boolean(data.ok === true || data.success === true || data.status === 'online' || data.status === 'ok' || (data.statusCode >= 200 && data.statusCode < 400));
+                const latency = data.latencyMs ?? data.latency_ms ?? 0;
+                if (isOnline) {
+                    const color = latency < 800 ? '#10b981' : (latency < 2500 ? '#f59e0b' : '#38bdf8');
+                    badge.style.background = `rgba(16, 185, 129, 0.15)`;
+                    badge.style.color = color;
+                    badge.style.border = `1px solid rgba(16, 185, 129, 0.3)`;
+                    badge.innerHTML = `${tablerIcon('check', 12)} Online ${latency}ms`;
+                } else {
+                    badge.style.background = `rgba(239, 68, 68, 0.15)`;
+                    badge.style.color = '#ef4444';
+                    badge.style.border = `1px solid rgba(239, 68, 68, 0.3)`;
+                    badge.innerHTML = `${tablerIcon('x', 12)} Offline (${escapeHtml(data.message || 'Error')})`;
+                }
+            }
+        } catch (err) {
+            if (badge) {
                 badge.style.background = `rgba(239, 68, 68, 0.15)`;
                 badge.style.color = '#ef4444';
-                badge.style.border = `1px solid rgba(239, 68, 68, 0.3)`;
-                badge.innerHTML = `✗ Offline (${escapeHtml(data.message || 'Error')})`;
+                badge.innerHTML = `${tablerIcon('x', 12)} Failed (${escapeHtml(err.message)})`;
             }
         }
-    } catch (err) {
-        if (badge) {
-            badge.style.background = `rgba(239, 68, 68, 0.15)`;
-            badge.style.color = '#ef4444';
-            badge.textContent = `✗ Failed (${err.message})`;
-        }
-    } finally {
-        if (btnEl) btnEl.disabled = false;
-    }
+    }, { lockKey: `test-source-${badgeId}` });
 }
 
 async function testNewAdminSource() {
@@ -3686,47 +3769,46 @@ async function testNewAdminSource() {
         return;
     }
 
-    if (resultBox) {
-        resultBox.style.display = 'block';
-        resultBox.style.background = 'rgba(56, 139, 253, 0.1)';
-        resultBox.style.color = '#58a6ff';
-        resultBox.innerHTML = '<div class="spinner" style="width:12px;height:12px;display:inline-block;margin-right:6px;"></div> Testing connection to mirror...';
-    }
-    if (btn) btn.disabled = true;
-
-    try {
-        const res = await fetch('/api/admin/sources/test', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ url, type })
-        });
-        const data = await res.json();
+    return withButtonLoading(btn, 'Testing...', async () => {
         if (resultBox) {
-            const isOnline = Boolean(data.ok === true || data.success === true || data.status === 'online' || data.status === 'ok' || (data.statusCode >= 200 && data.statusCode < 400));
-            const latency = data.latencyMs ?? data.latency_ms ?? 0;
-            if (isOnline) {
-                resultBox.style.background = 'rgba(16, 185, 129, 0.15)';
-                resultBox.style.color = '#10b981';
-                resultBox.innerHTML = `✓ Connection Successful! Latency: ${latency}ms ${data.finalUrl ? `• Active Mirror: ${escapeHtml(data.finalUrl)}` : ''}`;
-            } else {
+            resultBox.style.display = 'block';
+            resultBox.style.background = 'rgba(56, 139, 253, 0.1)';
+            resultBox.style.color = '#58a6ff';
+            resultBox.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('loader', 12, 'spin')} Testing connection to mirror...</span>`;
+        }
+
+        try {
+            const res = await fetch('/api/admin/sources/test', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ url, type })
+            });
+            const data = await res.json();
+            if (resultBox) {
+                const isOnline = Boolean(data.ok === true || data.success === true || data.status === 'online' || data.status === 'ok' || (data.statusCode >= 200 && data.statusCode < 400));
+                const latency = data.latencyMs ?? data.latency_ms ?? 0;
+                if (isOnline) {
+                    resultBox.style.background = 'rgba(16, 185, 129, 0.15)';
+                    resultBox.style.color = '#10b981';
+                    resultBox.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('check', 13)} Connection Successful! Latency: ${latency}ms ${data.finalUrl ? `· Active Mirror: ${escapeHtml(data.finalUrl)}` : ''}</span>`;
+                } else {
+                    resultBox.style.background = 'rgba(239, 68, 68, 0.15)';
+                    resultBox.style.color = '#ef4444';
+                    resultBox.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('x', 13)} Test Failed: ${escapeHtml(data.message || 'Could not connect to target source mirror')}</span>`;
+                }
+            }
+        } catch (err) {
+            if (resultBox) {
                 resultBox.style.background = 'rgba(239, 68, 68, 0.15)';
                 resultBox.style.color = '#ef4444';
-                resultBox.innerHTML = `✗ Test Failed: ${escapeHtml(data.message || 'Could not connect to target source mirror')}`;
+                resultBox.innerHTML = `<span style="display:inline-flex;align-items:center;gap:6px;">${tablerIcon('x', 13)} Error: ${escapeHtml(err.message)}</span>`;
             }
         }
-    } catch (err) {
-        if (resultBox) {
-            resultBox.style.background = 'rgba(239, 68, 68, 0.15)';
-            resultBox.style.color = '#ef4444';
-            resultBox.textContent = `✗ Error: ${err.message}`;
-        }
-    } finally {
-        if (btn) btn.disabled = false;
-    }
+    }, { lockKey: 'test-new-source' });
 }
 
-async function addAdminSource() {
+async function addAdminSource(btnEl = null) {
     const name = document.getElementById('adminNewSourceName')?.value?.trim();
     const type = document.getElementById('adminNewSourceType')?.value;
     const baseUrl = document.getElementById('adminNewSourceUrl')?.value?.trim();
@@ -3737,27 +3819,29 @@ async function addAdminSource() {
         return;
     }
 
-    try {
-        const res = await fetch('/api/admin/sources', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ name, type, baseUrl, priority, enabled: true })
-        });
-        const data = await res.json();
-        if (data.success) {
-            showToast('Scraper source added successfully', 'success');
-            document.getElementById('adminNewSourceName').value = '';
-            document.getElementById('adminNewSourceUrl').value = '';
-            const resultBox = document.getElementById('newSourceTestResult');
-            if (resultBox) resultBox.style.display = 'none';
-            loadAdminSources();
-        } else {
-            showToast(data.error || 'Failed to add scraper source', 'error');
+    return withButtonLoading(btnEl, 'Adding...', async () => {
+        try {
+            const res = await fetch('/api/admin/sources', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ name, type, baseUrl, priority, enabled: true })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showToast('Scraper source added successfully', 'success');
+                document.getElementById('adminNewSourceName').value = '';
+                document.getElementById('adminNewSourceUrl').value = '';
+                const resultBox = document.getElementById('newSourceTestResult');
+                if (resultBox) resultBox.style.display = 'none';
+                await loadAdminSources();
+            } else {
+                showToast(data.error || 'Failed to add scraper source', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: 'admin-add-source' });
 }
 
 async function toggleAdminSource(id) {
@@ -3778,30 +3862,32 @@ async function toggleAdminSource(id) {
     }
 }
 
-async function deleteAdminSource(id) {
-    const confirmed = await showConfirmModal({
-        title: 'Delete Scraper Source',
-        message: 'Are you sure you want to delete this scraper source from the pipeline?',
-        confirmText: 'Delete Source',
-        type: 'danger'
-    });
-    if (!confirmed) return;
-
-    try {
-        const res = await fetch(`/api/admin/sources/${id}`, {
-            method: 'DELETE',
-            credentials: 'include'
+async function deleteAdminSource(id, btnEl = null) {
+    return withButtonLoading(btnEl, 'Deleting...', async () => {
+        const confirmed = await showConfirmModal({
+            title: 'Delete Scraper Source',
+            message: 'Are you sure you want to delete this scraper source from the pipeline?',
+            confirmText: 'Delete Source',
+            type: 'danger'
         });
-        const data = await res.json();
-        if (data.success) {
-            showToast('Scraper source deleted', 'success');
-            loadAdminSources();
-        } else {
-            showToast(data.error || 'Failed to delete source', 'error');
+        if (!confirmed) return;
+
+        try {
+            const res = await fetch(`/api/admin/sources/${id}`, {
+                method: 'DELETE',
+                credentials: 'include'
+            });
+            const data = await res.json();
+            if (data.success) {
+                showToast('Scraper source deleted', 'success');
+                await loadAdminSources();
+            } else {
+                showToast(data.error || 'Failed to delete source', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: `admin-del-source-${id}` });
 }
 
 // ==========================================================================
@@ -4182,45 +4268,48 @@ async function deleteJellyfinCardFromDisk(jellyfinId, event) {
     }
     if (state.user?.role !== 'admin') return;
 
+    const btnEl = event?.currentTarget || null;
     const jfItem = cachedJellyfinMedia.all.find(x => String(x.Id) === String(jellyfinId));
     if (!jfItem) return;
 
-    showToast('Resolving physical path on disk...', 'info');
-    try {
-        const res = await fetch('/api/admin/library/items', { credentials: 'include' });
-        const data = await res.json();
-        const catalogItems = data.items || [];
-        const match = catalogItems.find(it => it.jellyfinId === jellyfinId)
-            || catalogItems.find(it => jfItem.Path && jfItem.Path.replace(/\\/g, '/').toLowerCase().includes(`/${it.physicalPath.toLowerCase()}`));
+    return withButtonLoading(btnEl, '', async () => {
+        showToast('Resolving physical path on disk...', 'info');
+        try {
+            const res = await fetch('/api/admin/library/items', { credentials: 'include' });
+            const data = await res.json();
+            const catalogItems = data.items || [];
+            const match = catalogItems.find(it => it.jellyfinId === jellyfinId)
+                || catalogItems.find(it => jfItem.Path && jfItem.Path.replace(/\\/g, '/').toLowerCase().includes(`/${it.physicalPath.toLowerCase()}`));
 
-        if (!match) {
-            showToast(`Could not locate physical folder on disk for "${jfItem.Name}"`, 'error');
-            return;
+            if (!match) {
+                showToast(`Could not locate physical folder on disk for "${jfItem.Name}"`, 'error');
+                return;
+            }
+
+            const confirmed = await showPhysicalDeletionConfirmModal({
+                title: `Delete "${match.title}" from Physical Disk?`,
+                subtitle: `This permanently deletes the entire ${match.mediaType === 'series' ? 'TV Show' : 'Movie'} folder from storage and refreshes Jellyfin.`,
+                confirmLabel: 'Confirm Delete (10s Timer)',
+                items: [match]
+            });
+            if (!confirmed) return;
+
+            const delRes = await fetch('/api/admin/library/delete', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ items: [{ physicalPath: match.physicalPath, jellyfinId: match.jellyfinId }] })
+            });
+            const delData = await delRes.json();
+            if (delData.success) {
+                registerScheduledDeletionBatch(delData);
+            } else {
+                showToast(delData.error || 'Failed to schedule physical deletion', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-
-        const confirmed = await showPhysicalDeletionConfirmModal({
-            title: `Delete "${match.title}" from Physical Disk?`,
-            subtitle: `This permanently deletes the entire ${match.mediaType === 'series' ? 'TV Show' : 'Movie'} folder from storage and refreshes Jellyfin.`,
-            confirmLabel: 'Confirm Delete (10s Timer)',
-            items: [match]
-        });
-        if (!confirmed) return;
-
-        const delRes = await fetch('/api/admin/library/delete', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ items: [{ physicalPath: match.physicalPath, jellyfinId: match.jellyfinId }] })
-        });
-        const delData = await delRes.json();
-        if (delData.success) {
-            registerScheduledDeletionBatch(delData);
-        } else {
-            showToast(delData.error || 'Failed to schedule physical deletion', 'error');
-        }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: `jf-del-${jellyfinId}`, spinnerSize: 13 });
 }
 
 function updateCleanupSidebarBadge(count) {
@@ -4231,70 +4320,74 @@ function updateCleanupSidebarBadge(count) {
     }
 }
 
-async function loadAdminPhysicalRemoval() {
+async function loadAdminPhysicalRemoval(btnEl = null) {
     if (state.user?.role !== 'admin') return;
-    try {
-        const [physRes, delRes] = await Promise.all([
-            fetch('/api/admin/library/items', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] })),
-            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], activeBatches: [] }))
-        ]);
+    return withButtonLoading(btnEl, 'Refreshing...', async () => {
+        try {
+            const [physRes, delRes] = await Promise.all([
+                fetch('/api/admin/library/items', { credentials: 'include' }).then(r => r.json()).catch(() => ({ items: [] })),
+                fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], activeBatches: [] }))
+            ]);
 
-        adminPhysicalLibraryItems = physRes.items || [];
-        const availablePaths = new Set(adminPhysicalLibraryItems.filter(it => !it.scheduledRequest).map(it => it.physicalPath));
-        for (const p of Array.from(selectedCleanupPaths)) {
-            if (!availablePaths.has(p)) selectedCleanupPaths.delete(p);
+            adminPhysicalLibraryItems = physRes.items || [];
+            const availablePaths = new Set(adminPhysicalLibraryItems.filter(it => !it.scheduledRequest).map(it => it.physicalPath));
+            for (const p of Array.from(selectedCleanupPaths)) {
+                if (!availablePaths.has(p)) selectedCleanupPaths.delete(p);
+            }
+
+            const totalBytes = adminPhysicalLibraryItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
+            if (document.getElementById('cleanupStatTotalItems')) document.getElementById('cleanupStatTotalItems').textContent = String(adminPhysicalLibraryItems.length);
+            if (document.getElementById('cleanupStatTotalSize')) document.getElementById('cleanupStatTotalSize').textContent = formatBytesHuman(totalBytes);
+            if (document.getElementById('cleanupFilterAll')) document.getElementById('cleanupFilterAll').textContent = String(adminPhysicalLibraryItems.length);
+            if (document.getElementById('cleanupFilterMovie')) document.getElementById('cleanupFilterMovie').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'movie').length);
+            if (document.getElementById('cleanupFilterSeries')) document.getElementById('cleanupFilterSeries').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'series').length);
+
+            updateCleanupSidebarBadge((delRes.pending || []).length);
+            for (const b of delRes.activeBatches || []) {
+                if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
+            }
+            renderAdminPhysicalLibraryCards(physRes.error);
+        } catch (err) {
+            showToast(`Failed to load physical library: ${err.message}`, 'error');
         }
-
-        const totalBytes = adminPhysicalLibraryItems.reduce((s, it) => s + Number(it.sizeBytes || 0), 0);
-        if (document.getElementById('cleanupStatTotalItems')) document.getElementById('cleanupStatTotalItems').textContent = String(adminPhysicalLibraryItems.length);
-        if (document.getElementById('cleanupStatTotalSize')) document.getElementById('cleanupStatTotalSize').textContent = formatBytesHuman(totalBytes);
-        if (document.getElementById('cleanupFilterAll')) document.getElementById('cleanupFilterAll').textContent = String(adminPhysicalLibraryItems.length);
-        if (document.getElementById('cleanupFilterMovie')) document.getElementById('cleanupFilterMovie').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'movie').length);
-        if (document.getElementById('cleanupFilterSeries')) document.getElementById('cleanupFilterSeries').textContent = String(adminPhysicalLibraryItems.filter(x => x.mediaType === 'series').length);
-
-        updateCleanupSidebarBadge((delRes.pending || []).length);
-        for (const b of delRes.activeBatches || []) {
-            if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
-        }
-        renderAdminPhysicalLibraryCards(physRes.error);
-    } catch (err) {
-        showToast(`Failed to load physical library: ${err.message}`, 'error');
-    }
+    }, { lockKey: 'load-admin-physical-removal' });
 }
 
-async function loadModRemovalRequestsPage() {
+async function loadModRemovalRequestsPage(btnEl = null) {
     if (state.user?.role !== 'admin') return;
-    try {
-        const [sharesRes, deletionsRes] = await Promise.all([
-            fetch('/api/admin/removal-shares', { credentials: 'include' }).then(r => r.json()).catch(() => ({ shares: [] })),
-            fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], scheduled: [], history: [], activeBatches: [] }))
-        ]);
+    return withButtonLoading(btnEl, 'Refreshing...', async () => {
+        try {
+            const [sharesRes, deletionsRes] = await Promise.all([
+                fetch('/api/admin/removal-shares', { credentials: 'include' }).then(r => r.json()).catch(() => ({ shares: [] })),
+                fetch('/api/admin/library-deletions', { credentials: 'include' }).then(r => r.json()).catch(() => ({ pending: [], scheduled: [], history: [], activeBatches: [] }))
+            ]);
 
-        adminSharesList = sharesRes.shares || [];
-        adminPendingDeletions = deletionsRes.pending || [];
-        adminDeletionHistory = deletionsRes.history || [];
+            adminSharesList = sharesRes.shares || [];
+            adminPendingDeletions = deletionsRes.pending || [];
+            adminDeletionHistory = deletionsRes.history || [];
 
-        const validPendingIds = new Set(adminPendingDeletions.map(r => r.id));
-        for (const id of Array.from(selectedPendingRequestIds)) {
-            if (!validPendingIds.has(id)) selectedPendingRequestIds.delete(id);
+            const validPendingIds = new Set(adminPendingDeletions.map(r => r.id));
+            for (const id of Array.from(selectedPendingRequestIds)) {
+                if (!validPendingIds.has(id)) selectedPendingRequestIds.delete(id);
+            }
+
+            const pendingBytes = adminPendingDeletions.reduce((s, r) => s + Number(r.sizeBytes || 0), 0);
+            if (document.getElementById('cleanupStatPendingCount')) document.getElementById('cleanupStatPendingCount').textContent = String(adminPendingDeletions.length);
+            if (document.getElementById('cleanupStatPendingSize')) document.getElementById('cleanupStatPendingSize').textContent = formatBytesHuman(pendingBytes);
+            if (document.getElementById('cleanupPendingHeadCount')) document.getElementById('cleanupPendingHeadCount').textContent = String(adminPendingDeletions.length);
+
+            updateCleanupSidebarBadge(adminPendingDeletions.length);
+            for (const b of deletionsRes.activeBatches || []) {
+                if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
+            }
+
+            renderAdminSharesList();
+            renderAdminPendingDeletionsCards();
+            renderAdminDeletionHistoryCards();
+        } catch (err) {
+            showToast(`Failed to load mod removal requests: ${err.message}`, 'error');
         }
-
-        const pendingBytes = adminPendingDeletions.reduce((s, r) => s + Number(r.sizeBytes || 0), 0);
-        if (document.getElementById('cleanupStatPendingCount')) document.getElementById('cleanupStatPendingCount').textContent = String(adminPendingDeletions.length);
-        if (document.getElementById('cleanupStatPendingSize')) document.getElementById('cleanupStatPendingSize').textContent = formatBytesHuman(pendingBytes);
-        if (document.getElementById('cleanupPendingHeadCount')) document.getElementById('cleanupPendingHeadCount').textContent = String(adminPendingDeletions.length);
-
-        updateCleanupSidebarBadge(adminPendingDeletions.length);
-        for (const b of deletionsRes.activeBatches || []) {
-            if (b.remainingMs > 0) registerScheduledDeletionBatch(b);
-        }
-
-        renderAdminSharesList();
-        renderAdminPendingDeletionsCards();
-        renderAdminDeletionHistoryCards();
-    } catch (err) {
-        showToast(`Failed to load mod removal requests: ${err.message}`, 'error');
-    }
+    }, { lockKey: 'load-mod-removals' });
 }
 
 async function loadAdminLibraryCleanup() {
@@ -4326,33 +4419,35 @@ function renderAdminSharesList() {
                 <div style="display: flex; gap: 6px; flex-wrap: wrap;">
                     <button type="button" class="btn-header" onclick="copyRemovalShareUrl('${escapeHtml(s.sharePath)}')" style="padding: 5px 11px; font-size: 11.5px;">Copy Link</button>
                     <a href="${escapeHtml(s.sharePath)}" target="_blank" class="btn-header" style="padding: 5px 11px; font-size: 11.5px; text-decoration: none;">Open</a>
-                    <button type="button" class="btn-header" onclick="deleteRemovalShare(${s.id})" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 5px 11px; font-size: 11.5px;">Delete</button>
+                    <button type="button" class="btn-header" onclick="deleteRemovalShare(${s.id}, this)" style="color: var(--accent-rose); border-color: rgba(244,63,94,0.35); padding: 5px 11px; font-size: 11.5px;">Delete</button>
                 </div>
             </div>
         `;
     }).join('');
 }
 
-async function createRemovalShareLink() {
-    try {
-        const res = await fetch('/api/admin/removal-shares', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({})
-        });
-        const data = await res.json();
-        if (data.success) {
-            const fullUrl = `${window.location.origin}${data.share.sharePath}`;
-            try { await navigator.clipboard.writeText(fullUrl); showToast('Share link created and copied to clipboard!', 'success'); }
-            catch { showToast('Share link created!', 'success'); }
-            loadAdminLibraryCleanup();
-        } else {
-            showToast(data.error || 'Failed to create share link', 'error');
+async function createRemovalShareLink(btnEl = null) {
+    return withButtonLoading(btnEl, 'Creating...', async () => {
+        try {
+            const res = await fetch('/api/admin/removal-shares', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({})
+            });
+            const data = await res.json();
+            if (data.success) {
+                const fullUrl = `${window.location.origin}${data.share.sharePath}`;
+                try { await navigator.clipboard.writeText(fullUrl); showToast('Share link created and copied to clipboard!', 'success'); }
+                catch { showToast('Share link created!', 'success'); }
+                await loadAdminLibraryCleanup();
+            } else {
+                showToast(data.error || 'Failed to create share link', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: 'create-removal-share' });
 }
 
 async function copyRemovalShareUrl(sharePath) {
@@ -4365,17 +4460,19 @@ async function copyRemovalShareUrl(sharePath) {
     }
 }
 
-async function deleteRemovalShare(id) {
-    const confirmed = await showConfirmModal({
-        title: 'Delete Share Link',
-        message: 'Delete this link? Moderators will no longer be able to open it.',
-        confirmText: 'Delete Link',
-        type: 'danger'
-    });
-    if (!confirmed) return;
-    await fetch(`/api/admin/removal-shares/${id}`, { method: 'DELETE', credentials: 'include' });
-    showToast('Share link deleted', 'info');
-    loadAdminLibraryCleanup();
+async function deleteRemovalShare(id, btnEl = null) {
+    return withButtonLoading(btnEl, 'Deleting...', async () => {
+        const confirmed = await showConfirmModal({
+            title: 'Delete Share Link',
+            message: 'Delete this link? Moderators will no longer be able to open it.',
+            confirmText: 'Delete Link',
+            type: 'danger'
+        });
+        if (!confirmed) return;
+        await fetch(`/api/admin/removal-shares/${id}`, { method: 'DELETE', credentials: 'include' });
+        showToast('Share link deleted', 'info');
+        await loadAdminLibraryCleanup();
+    }, { lockKey: `del-share-${id}` });
 }
 
 function renderAdminPendingDeletionsCards() {
@@ -4408,8 +4505,8 @@ function renderAdminPendingDeletionsCards() {
                     <div class="cleanup-card-path" title="${escapeHtml(r.physicalPath)}">${escapeHtml(r.physicalPath)} · ${escapeHtml(r.sizeStr || formatBytesHuman(r.sizeBytes))}</div>
                     <div style="font-size: 11px; color: #fcd34d;">By ${escapeHtml(r.requestedByName || 'Mod')}: ${escapeHtml(r.reason || 'Marked for removal')}</div>
                     <div style="display: flex; gap: 6px; margin-top: auto; padding-top: 4px;">
-                        <button type="button" class="btn-header" style="flex: 1; color: #fff; background: #e11d48; border-color: #fb7185; padding: 4px 8px; font-size: 11.5px; font-weight: 600;" onclick="approveDeletionRequestsByIds([${r.id}])">Approve &amp; Delete (10s)</button>
-                        <button type="button" class="btn-header" style="padding: 4px 10px; font-size: 11.5px;" onclick="rejectDeletionRequestsByIds([${r.id}])">Reject</button>
+                        <button type="button" class="btn-header" style="flex: 1; color: #fff; background: #e11d48; border-color: #fb7185; padding: 4px 8px; font-size: 11.5px; font-weight: 600;" onclick="approveDeletionRequestsByIds([${r.id}], this)">Approve &amp; Delete (10s)</button>
+                        <button type="button" class="btn-header" style="padding: 4px 10px; font-size: 11.5px;" onclick="rejectDeletionRequestsByIds([${r.id}], this)">Reject</button>
                     </div>
                 </div>
             </div>
@@ -4432,69 +4529,73 @@ function toggleSelectAllPendingCards() {
     renderAdminPendingDeletionsCards();
 }
 
-function approveSelectedDeletionRequests() {
+function approveSelectedDeletionRequests(btnEl = null) {
     const ids = Array.from(selectedPendingRequestIds);
     if (ids.length === 0) return showToast('Select at least one pending request', 'warning');
-    approveDeletionRequestsByIds(ids);
+    approveDeletionRequestsByIds(ids, btnEl);
 }
 
-function rejectSelectedDeletionRequests() {
+function rejectSelectedDeletionRequests(btnEl = null) {
     const ids = Array.from(selectedPendingRequestIds);
     if (ids.length === 0) return showToast('Select at least one pending request', 'warning');
-    rejectDeletionRequestsByIds(ids);
+    rejectDeletionRequestsByIds(ids, btnEl);
 }
 
-async function approveDeletionRequestsByIds(ids) {
+async function approveDeletionRequestsByIds(ids, btnEl = null) {
     const items = adminPendingDeletions.filter(r => ids.includes(r.id));
     if (items.length === 0) return;
 
-    const confirmed = await showPhysicalDeletionConfirmModal({
-        title: `Approve & Delete ${items.length} Marked Item(s)?`,
-        subtitle: 'These movies/shows were marked by a Moderator for removal. Approving will delete their physical folders from disk after a 10-second cancellation window.',
-        confirmLabel: 'Approve & Start 10s Timer',
-        items
-    });
-    if (!confirmed) return;
+    return withButtonLoading(btnEl, 'Scheduling...', async () => {
+        const confirmed = await showPhysicalDeletionConfirmModal({
+            title: `Approve & Delete ${items.length} Marked Item(s)?`,
+            subtitle: 'These movies/shows were marked by a Moderator for removal. Approving will delete their physical folders from disk after a 10-second cancellation window.',
+            confirmLabel: 'Approve & Start 10s Timer',
+            items
+        });
+        if (!confirmed) return;
 
-    const res = await fetch('/api/admin/library-deletions/approve', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ requestIds: ids })
-    });
-    const data = await res.json();
-    if (data.success) {
-        selectedPendingRequestIds.clear();
-        registerScheduledDeletionBatch(data);
-        loadAdminLibraryCleanup();
-    } else {
-        showToast(data.error || 'Failed to approve deletion', 'error');
-    }
+        const res = await fetch('/api/admin/library-deletions/approve', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ requestIds: ids })
+        });
+        const data = await res.json();
+        if (data.success) {
+            selectedPendingRequestIds.clear();
+            registerScheduledDeletionBatch(data);
+            await loadAdminLibraryCleanup();
+        } else {
+            showToast(data.error || 'Failed to approve deletion', 'error');
+        }
+    }, { lockKey: `approve-del-${ids.join(',')}` });
 }
 
-async function rejectDeletionRequestsByIds(ids) {
-    const confirmed = await showConfirmModal({
-        title: 'Reject Removal Request(s)',
-        message: `Reject ${ids.length} removal request(s) without deleting any files?`,
-        confirmText: 'Reject',
-        type: 'warning'
-    });
-    if (!confirmed) return;
+async function rejectDeletionRequestsByIds(ids, btnEl = null) {
+    return withButtonLoading(btnEl, 'Rejecting...', async () => {
+        const confirmed = await showConfirmModal({
+            title: 'Reject Removal Request(s)',
+            message: `Reject ${ids.length} removal request(s) without deleting any files?`,
+            confirmText: 'Reject',
+            type: 'warning'
+        });
+        if (!confirmed) return;
 
-    const res = await fetch('/api/admin/library-deletions/reject', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ requestIds: ids })
-    });
-    const data = await res.json();
-    if (data.success) {
-        selectedPendingRequestIds.clear();
-        showToast(data.message || 'Rejected request(s)', 'info');
-        loadAdminLibraryCleanup();
-    } else {
-        showToast(data.error || 'Failed to reject request(s)', 'error');
-    }
+        const res = await fetch('/api/admin/library-deletions/reject', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ requestIds: ids })
+        });
+        const data = await res.json();
+        if (data.success) {
+            selectedPendingRequestIds.clear();
+            showToast(data.message || 'Rejected request(s)', 'info');
+            await loadAdminLibraryCleanup();
+        } else {
+            showToast(data.error || 'Failed to reject request(s)', 'error');
+        }
+    }, { lockKey: `reject-del-${ids.join(',')}` });
 }
 
 function setCleanupTypeFilter(filter) {
@@ -4617,7 +4718,7 @@ function renderAdminPhysicalLibraryCards(loadError) {
                     ${it.pendingRequest ? `<div style="font-size:10.5px; color:#fcd34d;">Mod Marked (${escapeHtml(it.pendingRequest.requestedByName || 'Mod')})</div>` : ''}
                     ${isScheduled
                         ? `<span class="status-badge failed" style="text-align:center; margin-top:auto;">Scheduled (Deleting)</span>`
-                        : `<button type="button" class="cleanup-card-delete-btn" onclick="deletePhysicalItemsByIndices([${origIdx}])">Delete from Disk</button>`
+                        : `<button type="button" class="cleanup-card-delete-btn" onclick="deletePhysicalItemsByIndices([${origIdx}], this)">Delete from Disk</button>`
                     }
                 </div>
             </div>
@@ -4625,39 +4726,41 @@ function renderAdminPhysicalLibraryCards(loadError) {
     }).join('');
 }
 
-function deleteSelectedPhysicalItems() {
+function deleteSelectedPhysicalItems(btnEl = null) {
     const items = adminPhysicalLibraryItems.filter(it => selectedCleanupPaths.has(it.physicalPath));
     if (items.length === 0) return showToast('Select at least one movie or show card to delete', 'warning');
     const indices = items.map(it => adminPhysicalLibraryItems.indexOf(it));
-    deletePhysicalItemsByIndices(indices);
+    deletePhysicalItemsByIndices(indices, btnEl);
 }
 
-async function deletePhysicalItemsByIndices(indices) {
+async function deletePhysicalItemsByIndices(indices, btnEl = null) {
     const items = indices.map(i => adminPhysicalLibraryItems[i]).filter(Boolean);
     if (items.length === 0) return;
 
-    const confirmed = await showPhysicalDeletionConfirmModal({
-        title: `Delete ${items.length} Item(s) from Physical Location?`,
-        subtitle: 'Warning: This removes the physical Movie/TV Show folders from disk permanently after a 10-second cancellation window.',
-        confirmLabel: 'Confirm Delete (10s Timer)',
-        items
-    });
-    if (!confirmed) return;
+    return withButtonLoading(btnEl, 'Scheduling...', async () => {
+        const confirmed = await showPhysicalDeletionConfirmModal({
+            title: `Delete ${items.length} Item(s) from Physical Location?`,
+            subtitle: 'Warning: This removes the physical Movie/TV Show folders from disk permanently after a 10-second cancellation window.',
+            confirmLabel: 'Confirm Delete (10s Timer)',
+            items
+        });
+        if (!confirmed) return;
 
-    const res = await fetch('/api/admin/library/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ items: items.map(x => ({ physicalPath: x.physicalPath, jellyfinId: x.jellyfinId })) })
-    });
-    const data = await res.json();
-    if (data.success) {
-        for (const it of items) selectedCleanupPaths.delete(it.physicalPath);
-        registerScheduledDeletionBatch(data);
-        loadAdminLibraryCleanup();
-    } else {
-        showToast(data.error || 'Failed to schedule physical deletion', 'error');
-    }
+        const res = await fetch('/api/admin/library/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify({ items: items.map(x => ({ physicalPath: x.physicalPath, jellyfinId: x.jellyfinId })) })
+        });
+        const data = await res.json();
+        if (data.success) {
+            for (const it of items) selectedCleanupPaths.delete(it.physicalPath);
+            registerScheduledDeletionBatch(data);
+            await loadAdminLibraryCleanup();
+        } else {
+            showToast(data.error || 'Failed to schedule physical deletion', 'error');
+        }
+    }, { lockKey: `del-phys-${indices.join(',')}` });
 }
 
 function renderAdminDeletionHistoryCards() {
@@ -4743,7 +4846,7 @@ function openEditSourceModal(sourceId) {
                 </div>
                 <div class="modal-actions" style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 10px;">
                     <button type="button" class="btn-cancel" onclick="document.getElementById('editSourceModalBackdrop')?.remove()">Cancel</button>
-                    <button type="submit" class="btn-primary-action">Save Source</button>
+                    <button type="submit" id="btnSaveEditSource" class="btn-primary-action">Save Source</button>
                 </div>
             </form>
         </div>
@@ -4767,24 +4870,27 @@ async function saveEditSource(event, sourceId) {
         return;
     }
 
-    try {
-        const res = await fetch(`/api/admin/sources/${sourceId}`, {
-            method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
-            body: JSON.stringify({ name, type, baseUrl, priority })
-        });
-        const data = await res.json();
-        if (data.success) {
-            showToast('Scraper source updated', 'success');
-            document.getElementById('editSourceModalBackdrop')?.remove();
-            loadAdminSources();
-        } else {
-            showToast(data.error || 'Failed to update source', 'error');
+    const saveBtn = document.getElementById('btnSaveEditSource');
+    return withButtonLoading(saveBtn, 'Saving...', async () => {
+        try {
+            const res = await fetch(`/api/admin/sources/${sourceId}`, {
+                method: 'PUT',
+                headers: { 'Content-Type': 'application/json' },
+                credentials: 'include',
+                body: JSON.stringify({ name, type, baseUrl, priority })
+            });
+            const data = await res.json();
+            if (data.success) {
+                showToast('Scraper source updated', 'success');
+                document.getElementById('editSourceModalBackdrop')?.remove();
+                await loadAdminSources();
+            } else {
+                showToast(data.error || 'Failed to update source', 'error');
+            }
+        } catch (err) {
+            showToast(err.message, 'error');
         }
-    } catch (err) {
-        showToast(err.message, 'error');
-    }
+    }, { lockKey: `save-source-${sourceId}` });
 }
 
 // ==========================================================================
@@ -5830,7 +5936,7 @@ async function searchScraperForPicker(searchTitle, year, type) {
         if (results.length === 0) {
             grid.innerHTML = `
                 <div class="picker-empty-state" style="grid-column: 1 / -1; text-align: center; padding: 45px 20px; background: rgba(255,255,255,0.02); border: 1px dashed rgba(255,255,255,0.1); border-radius: 12px;">
-                    <div style="font-size: 32px; margin-bottom: 10px;">🔍</div>
+                    <div style="margin-bottom: 10px; display: inline-flex; color: var(--text-muted);">${tablerIcon('search', 32)}</div>
                     <h4 style="color: #fff; margin-bottom: 6px;">No Scraper Releases Found for "${escapeHtml(cleanSearch)}"</h4>
                     <p style="color: var(--text-muted); font-size: 13px; max-width: 450px; margin: 0 auto 16px;">
                         The title could not be matched automatically. Try entering an alternate spelling (e.g. without apostrophes) in the search box above.
@@ -5924,19 +6030,15 @@ function handlePickerReleaseClick(idx, btnElement) {
         console.warn('Scraper release not found at index:', idx);
         return;
     }
-    if (btnElement) {
-        btnElement.dataset.origHtml = btnElement.innerHTML;
-        btnElement.innerHTML = `<span style="display:inline-block;animation:spin 0.8s linear infinite;">⏳</span> Loading Options...`;
-    }
-    selectScraperRelease(rel.url, rel.name, btnElement);
+    return withButtonLoading(btnElement, 'Loading Options...', () => selectScraperRelease(rel.url, rel.name, btnElement), { lockKey: `picker-rel-${idx}` });
 }
 
-function triggerPickerCustomSearch() {
+function triggerPickerCustomSearch(btnEl = null) {
     closePickerFormatsModal();
     const input = document.getElementById('pickerCustomSearchInput');
     const query = input ? input.value.trim() : '';
     if (!query) return;
-    searchScraperForPicker(query, downloadPickerState.year, downloadPickerState.mediaType);
+    return withButtonLoading(btnEl, 'Searching...', () => searchScraperForPicker(query, downloadPickerState.year, downloadPickerState.mediaType), { lockKey: 'picker-custom-search' });
 }
 
 async function selectScraperRelease(targetUrl, releaseName, btnElement) {
@@ -5985,7 +6087,7 @@ async function selectScraperRelease(targetUrl, releaseName, btnElement) {
             if (bodyEl) {
                 bodyEl.innerHTML = `
                     <div style="color: var(--accent-rose); padding: 30px 20px; text-align: center;">
-                        <div style="font-size: 24px; margin-bottom: 8px;">⚠️</div>
+                        <div style="margin-bottom: 8px; display: inline-flex; color: var(--accent-amber);">${tablerIcon('alert', 24)}</div>
                         <div>${escapeHtml(data.error || 'No download formats found for this release')}</div>
                         <button class="btn-primary" style="margin-top: 16px;" onclick="retrySelectScraperRelease()">Retry Inspection</button>
                     </div>
@@ -5999,7 +6101,7 @@ async function selectScraperRelease(targetUrl, releaseName, btnElement) {
         if (bodyEl) {
             bodyEl.innerHTML = `
                 <div style="color: var(--accent-rose); padding: 30px 20px; text-align: center;">
-                    <div style="font-size: 24px; margin-bottom: 8px;">⚠️</div>
+                    <div style="margin-bottom: 8px; display: inline-flex; color: var(--accent-amber);">${tablerIcon('alert', 24)}</div>
                     <div>Failed to retrieve formats: ${escapeHtml(err.message)}</div>
                     <button class="btn-primary" style="margin-top: 16px;" onclick="retrySelectScraperRelease()">Retry</button>
                 </div>
@@ -6024,37 +6126,38 @@ function closePickerFormatsModal() {
 // ==========================================================================
 // STREAM LINK INSPECTOR & HOP DIAGNOSTICS MODAL
 // ==========================================================================
-async function openStreamInspector(requestId) {
+async function openStreamInspector(requestId, btnEl = null) {
     if (!requestId) return;
-    const modal = document.getElementById('streamInspectorModal');
-    const titleEl = document.getElementById('streamInspectorTitle');
-    const subEl = document.getElementById('streamInspectorSubtitle');
-    const bodyEl = document.getElementById('streamInspectorBody');
-    if (!modal || !bodyEl) return;
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        const modal = document.getElementById('streamInspectorModal');
+        const titleEl = document.getElementById('streamInspectorTitle');
+        const subEl = document.getElementById('streamInspectorSubtitle');
+        const bodyEl = document.getElementById('streamInspectorBody');
+        if (!modal || !bodyEl) return;
 
-    modal.classList.remove('hidden');
-    if (titleEl) titleEl.textContent = 'Stream Link Inspector';
-    if (subEl) subEl.textContent = `Inspecting download session: ${requestId}`;
+        modal.classList.remove('hidden');
+        if (titleEl) titleEl.textContent = 'Stream Link Inspector';
+        if (subEl) subEl.textContent = `Inspecting download session: ${requestId}`;
 
-    bodyEl.innerHTML = `
-        <div style="text-align: center; padding: 40px 20px; color: var(--text-muted);">
-            <div class="spinner" style="margin: 0 auto 12px;"></div>
-            <div>Loading stream hops & server connections...</div>
-        </div>
-    `;
+        bodyEl.innerHTML = `
+            <div style="text-align: center; padding: 40px 20px; color: var(--text-muted);">
+                <div class="spinner" style="margin: 0 auto 12px;"></div>
+                <div>Loading stream hops & server connections...</div>
+            </div>
+        `;
 
-    try {
-        const res = await fetch(`/api/download/inspect/${encodeURIComponent(requestId)}`, { credentials: 'include' });
-        const data = await res.json();
-        if (!data.success) {
-            bodyEl.innerHTML = `
-                <div style="text-align: center; padding: 30px; color: var(--accent-rose);">
-                    <div style="font-size: 24px; margin-bottom: 8px;">⚠️</div>
-                    <div>${escapeHtml(data.error || 'Failed to inspect stream')}</div>
-                </div>
-            `;
-            return;
-        }
+        try {
+            const res = await fetch(`/api/download/inspect/${encodeURIComponent(requestId)}`, { credentials: 'include' });
+            const data = await res.json();
+            if (!data.success) {
+                bodyEl.innerHTML = `
+                    <div style="text-align: center; padding: 30px; color: var(--accent-rose);">
+                        <div style="margin-bottom: 8px; display: inline-flex; color: var(--accent-amber);">${tablerIcon('alert', 24)}</div>
+                        <div>${escapeHtml(data.error || 'Failed to inspect stream')}</div>
+                    </div>
+                `;
+                return;
+            }
 
         const trace = data.trace || {};
         const dl = data.download || {};
@@ -6123,13 +6226,14 @@ async function openStreamInspector(requestId) {
                 </div>
             </div>
         `;
-    } catch (err) {
-        bodyEl.innerHTML = `
-            <div style="text-align: center; padding: 30px; color: var(--accent-rose);">
-                Failed to inspect: ${escapeHtml(err.message)}
-            </div>
-        `;
-    }
+        } catch (err) {
+            bodyEl.innerHTML = `
+                <div style="text-align: center; padding: 30px; color: var(--accent-rose);">
+                    Failed to inspect: ${escapeHtml(err.message)}
+                </div>
+            `;
+        }
+    }, { lockKey: `inspect-${requestId}` });
 }
 
 function closeStreamInspector() {
@@ -6141,11 +6245,11 @@ function copyInspectorLink(text, btnElement) {
     if (!text) return;
     navigator.clipboard.writeText(text).then(() => {
         if (btnElement) {
-            const orig = btnElement.textContent;
-            btnElement.textContent = '✓ Copied!';
+            const orig = btnElement.innerHTML;
+            btnElement.innerHTML = `${tablerIcon('check', 12)} Copied!`;
             btnElement.style.color = 'var(--accent-emerald)';
             setTimeout(() => {
-                btnElement.textContent = orig;
+                btnElement.innerHTML = orig;
                 btnElement.style.color = '';
             }, 1800);
         }
@@ -6223,7 +6327,13 @@ function updateScraperStage(stageNum, status, details = '', latencyMs = null) {
     }
     if (badge) {
         badge.className = `stage-status-badge ${status}`;
-        badge.textContent = status === 'completed' ? '✓ Ready' : (status === 'active' ? '⚡ Active' : (status === 'failed' ? '✕ Failed' : 'Waiting'));
+        badge.innerHTML = status === 'completed'
+            ? `${tablerIcon('check', 11)} Ready`
+            : status === 'active'
+            ? `${tablerIcon('bolt', 11)} Active`
+            : status === 'failed'
+            ? `${tablerIcon('x', 11)} Failed`
+            : 'Waiting';
     }
     if (timer && latencyMs !== null) {
         timer.textContent = `${latencyMs} ms`;
@@ -6381,7 +6491,7 @@ async function openTrailerModal(title, trailerKey, tmdbId, mediaType, event) {
     } else {
         playerBox.innerHTML = `
             <div style="color: var(--text-muted); font-size: 13.5px; text-align: center; padding: 40px 20px;">
-                <div style="font-size: 32px; margin-bottom: 8px;">🎬</div>
+                <div style="margin-bottom: 8px; display: inline-flex; color: var(--text-secondary);">${tablerIcon('movie', 32)}</div>
                 <div style="color: #fff; font-weight: 600; margin-bottom: 4px;">No Official Trailer Available</div>
                 <div style="font-size: 12px; margin-bottom: 16px;">We couldn't retrieve a verified trailer for this title yet.</div>
                 <a href="https://www.youtube.com/results?search_query=${encodeURIComponent(title + ' trailer')}" target="_blank" rel="noopener noreferrer" class="btn-header primary" style="display: inline-flex; text-decoration: none;">
@@ -6520,14 +6630,15 @@ function handleTrendingSearch(val) {
     }, 300);
 }
 
-async function loadTrendingMedia(page = 1, updateUrl = true) {
+async function loadTrendingMedia(page = 1, updateUrl = true, btnEl = null) {
     trendingState.page = page;
     const grid = document.getElementById('trendingGrid');
     if (!grid) return;
 
-    grid.innerHTML = `
-        <div style="grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--text-muted);">
-            <div class="spinner" style="margin: 0 auto 12px;"></div>
+    return withButtonLoading(btnEl, 'Refreshing...', async () => {
+        grid.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--text-muted);">
+                <div class="spinner" style="margin: 0 auto 12px;"></div>
             <div>Discovering trending OTT media (${trendingState.windowFilter})...</div>
         </div>
     `;
@@ -6567,14 +6678,15 @@ async function loadTrendingMedia(page = 1, updateUrl = true) {
 
         grid.innerHTML = trendingState.items.map(renderMediaCard).join('');
         renderTrendingPagination();
-    } catch (err) {
-        grid.innerHTML = `
-            <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--accent-rose);">
-                <div>Failed to load trending media: ${escapeHtml(err.message)}</div>
-                <button class="btn-header" style="margin-top: 10px;" onclick="loadTrendingMedia(1, true)">Retry</button>
-            </div>
-        `;
-    }
+        } catch (err) {
+            grid.innerHTML = `
+                <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--accent-rose);">
+                    <div>Failed to load trending media: ${escapeHtml(err.message)}</div>
+                    <button class="btn-header" style="margin-top: 10px;" onclick="loadTrendingMedia(1, true, this)">Retry</button>
+                </div>
+            `;
+        }
+    }, { lockKey: 'load-trending' });
 }
 
 function renderTrendingPagination() {
@@ -6659,15 +6771,16 @@ function handlePopularSearch(val) {
     }, 300);
 }
 
-async function loadPopularMedia(page = 1, updateUrl = true) {
+async function loadPopularMedia(page = 1, updateUrl = true, btnEl = null) {
     popularState.page = page;
     const grid = document.getElementById('popularGrid');
     if (!grid) return;
 
-    grid.innerHTML = `
-        <div style="grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--text-muted);">
-            <div class="spinner" style="margin: 0 auto 12px;"></div>
-            <div>Discovering popular OTT media (${popularState.windowFilter})...</div>
+    return withButtonLoading(btnEl, 'Refreshing...', async () => {
+        grid.innerHTML = `
+            <div style="grid-column: 1 / -1; text-align: center; padding: 50px 20px; color: var(--text-muted);">
+                <div class="spinner" style="margin: 0 auto 12px;"></div>
+                <div>Discovering popular OTT media (${popularState.windowFilter})...</div>
         </div>
     `;
 
@@ -6706,14 +6819,15 @@ async function loadPopularMedia(page = 1, updateUrl = true) {
 
         grid.innerHTML = popularState.items.map(renderMediaCard).join('');
         renderPopularPagination();
-    } catch (err) {
-        grid.innerHTML = `
-            <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--accent-rose);">
-                <div>Failed to load popular media: ${escapeHtml(err.message)}</div>
-                <button class="btn-header" style="margin-top: 10px;" onclick="loadPopularMedia(1, true)">Retry</button>
-            </div>
-        `;
-    }
+        } catch (err) {
+            grid.innerHTML = `
+                <div style="grid-column: 1 / -1; text-align: center; padding: 40px; color: var(--accent-rose);">
+                    <div>Failed to load popular media: ${escapeHtml(err.message)}</div>
+                    <button class="btn-header" style="margin-top: 10px;" onclick="loadPopularMedia(1, true, this)">Retry</button>
+                </div>
+            `;
+        }
+    }, { lockKey: 'load-popular' });
 }
 
 function renderPopularPagination() {
@@ -6807,46 +6921,48 @@ function updateMoveAllButtonState() {
     }
 }
 
-async function scanPendingMedia() {
-    fetchQueueStats();
-    const tbody = document.getElementById('pendingMediaTableBody');
-    if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 25px; color: var(--text-muted);"><div class="spinner" style="margin: 0 auto 8px;"></div>Analyzing pending downloads...</td></tr>`;
-    }
+async function scanPendingMedia(btnEl = null) {
+    return withButtonLoading(btnEl, 'Scanning...', async () => {
+        fetchQueueStats();
+        const tbody = document.getElementById('pendingMediaTableBody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 25px; color: var(--text-muted);"><div class="spinner" style="margin: 0 auto 8px;"></div>Analyzing pending downloads...</td></tr>`;
+        }
 
-    const data = await safeApiFetch('/api/media/analyze');
-    if (!isApiSuccessful(data)) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(data?.error || data?.message || 'Failed to scan media directory')}</td></tr>`;
+        const data = await safeApiFetch('/api/media/analyze');
+        if (!isApiSuccessful(data)) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(data?.error || data?.message || 'Failed to scan media directory')}</td></tr>`;
+            updateMoveAllButtonState();
+            return;
+        }
+
+        pendingMediaItems = data.items || [];
+        const moviesCount = pendingMediaItems.filter(i => (i.type || i.media_type) === 'movie').length;
+        const showsCount = pendingMediaItems.filter(i => {
+            const t = i.type || i.media_type;
+            return t === 'series_batch' || t === 'batch_zip' || t === 'episode' || t === 'series_episode';
+        }).length;
+
+        // Update metrics
+        const pendingCountEl = document.getElementById('metricMediaPendingCount');
+        if (pendingCountEl) pendingCountEl.textContent = pendingMediaItems.length;
+        const moviesCountEl = document.getElementById('metricMediaMoviesCount');
+        if (moviesCountEl) moviesCountEl.textContent = moviesCount;
+        const showsCountEl = document.getElementById('metricMediaShowsCount');
+        if (showsCountEl) showsCountEl.textContent = showsCount;
+        const totalSizeEl = document.getElementById('metricMediaTotalSize');
+        if (totalSizeEl) totalSizeEl.textContent = data.total_size_str || data.summary?.total_size_formatted || '0 MB';
+
+        // Update sidebar badge
+        const badge = document.getElementById('pendingMediaBadge');
+        if (badge) {
+            badge.textContent = pendingMediaItems.length;
+            badge.style.display = pendingMediaItems.length > 0 ? 'inline-block' : 'none';
+        }
+
+        renderPendingMediaTable();
         updateMoveAllButtonState();
-        return;
-    }
-
-    pendingMediaItems = data.items || [];
-    const moviesCount = pendingMediaItems.filter(i => (i.type || i.media_type) === 'movie').length;
-    const showsCount = pendingMediaItems.filter(i => {
-        const t = i.type || i.media_type;
-        return t === 'series_batch' || t === 'batch_zip' || t === 'episode' || t === 'series_episode';
-    }).length;
-
-    // Update metrics
-    const pendingCountEl = document.getElementById('metricMediaPendingCount');
-    if (pendingCountEl) pendingCountEl.textContent = pendingMediaItems.length;
-    const moviesCountEl = document.getElementById('metricMediaMoviesCount');
-    if (moviesCountEl) moviesCountEl.textContent = moviesCount;
-    const showsCountEl = document.getElementById('metricMediaShowsCount');
-    if (showsCountEl) showsCountEl.textContent = showsCount;
-    const totalSizeEl = document.getElementById('metricMediaTotalSize');
-    if (totalSizeEl) totalSizeEl.textContent = data.total_size_str || data.summary?.total_size_formatted || '0 MB';
-
-    // Update sidebar badge
-    const badge = document.getElementById('pendingMediaBadge');
-    if (badge) {
-        badge.textContent = pendingMediaItems.length;
-        badge.style.display = pendingMediaItems.length > 0 ? 'inline-block' : 'none';
-    }
-
-    renderPendingMediaTable();
-    updateMoveAllButtonState();
+    }, { lockKey: 'media-scan-pending' });
 }
 
 function renderPendingMediaTable() {
@@ -6896,7 +7012,7 @@ function renderPendingMediaTable() {
                     </div>
                 </td>
                 <td style="text-align: right;">
-                    <button class="btn-header primary" onclick="moveMediaItem('${safeItemJson}')" ${hasActiveDownloadJobs ? 'disabled style="opacity:0.4;cursor:not-allowed;"' : ''} style="padding: 4px 10px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">
+                    <button class="btn-header primary" onclick="moveMediaItem('${safeItemJson}', this)" ${hasActiveDownloadJobs ? 'disabled style="opacity:0.4;cursor:not-allowed;"' : ''} style="padding: 4px 10px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">
                         <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/></svg>
                         Move
                     </button>
@@ -6907,30 +7023,32 @@ function renderPendingMediaTable() {
     updateMoveAllButtonState();
 }
 
-async function moveMediaItem(encodedItem) {
+async function moveMediaItem(encodedItem, btnEl = null) {
     if (hasActiveDownloadJobs) {
         showToast('Cannot move media: Downloads are currently in progress in Download Station. Please wait until they finish.', 'warning');
         return;
     }
-    try {
-        const item = JSON.parse(decodeURIComponent(encodedItem));
-        showToast(`Queueing move for "${item.file_name}"...`, 'info');
-        const res = await safeApiFetch('/api/media/move', {
-            method: 'POST',
-            body: JSON.stringify({ items: [item] })
-        });
-        if (isApiSuccessful(res)) {
-            showToast(res.message || 'Transfer queued safely', 'success');
-            startMediaStatusPolling();
-        } else {
-            showToast(res?.error || res?.message || 'Failed to queue move', 'error');
+    return withButtonLoading(btnEl, 'Moving...', async () => {
+        try {
+            const item = JSON.parse(decodeURIComponent(encodedItem));
+            showToast(`Queueing move for "${item.file_name}"...`, 'info');
+            const res = await safeApiFetch('/api/media/move', {
+                method: 'POST',
+                body: JSON.stringify({ items: [item] })
+            });
+            if (isApiSuccessful(res)) {
+                showToast(res.message || 'Transfer queued safely', 'success');
+                startMediaStatusPolling();
+            } else {
+                showToast(res?.error || res?.message || 'Failed to queue move', 'error');
+            }
+        } catch (e) {
+            showToast(e.message || 'Error parsing media item', 'error');
         }
-    } catch (e) {
-        showToast(e.message || 'Error parsing media item', 'error');
-    }
+    }, { lockKey: `move-item-${encodedItem.slice(0, 64)}` });
 }
 
-async function moveAllPendingMedia() {
+async function moveAllPendingMedia(btnEl = null) {
     if (hasActiveDownloadJobs) {
         showToast('Cannot move media: Downloads are currently in progress in Download Station. Please wait until they finish.', 'warning');
         return;
@@ -6939,17 +7057,19 @@ async function moveAllPendingMedia() {
         showToast('No pending media files to move', 'info');
         return;
     }
-    showToast(`Queueing safe move for all ${pendingMediaItems.length} items...`, 'info');
-    const res = await safeApiFetch('/api/media/move', {
-        method: 'POST',
-        body: JSON.stringify({ items: pendingMediaItems })
-    });
-    if (isApiSuccessful(res)) {
-        showToast(res.message || 'All items queued for background move', 'success');
-        startMediaStatusPolling();
-    } else {
-        showToast(res?.error || res?.message || 'Failed to queue moves', 'error');
-    }
+    return withButtonLoading(btnEl, 'Queueing...', async () => {
+        showToast(`Queueing safe move for all ${pendingMediaItems.length} items...`, 'info');
+        const res = await safeApiFetch('/api/media/move', {
+            method: 'POST',
+            body: JSON.stringify({ items: pendingMediaItems })
+        });
+        if (isApiSuccessful(res)) {
+            showToast(res.message || 'All items queued for background move', 'success');
+            startMediaStatusPolling();
+        } else {
+            showToast(res?.error || res?.message || 'Failed to queue moves', 'error');
+        }
+    }, { lockKey: 'move-all-media' });
 }
 
 function startMediaStatusPolling() {
@@ -7001,57 +7121,59 @@ async function loadMediaStatus() {
     }
 }
 
-async function loadMediaHistory() {
-    const tbody = document.getElementById('mediaHistoryTableBody');
-    if (tbody) {
-        tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--text-muted);"><div class="spinner" style="margin: 0 auto 8px;"></div>Loading audit history...</td></tr>`;
-    }
+async function loadMediaHistory(btnEl = null) {
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        const tbody = document.getElementById('mediaHistoryTableBody');
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--text-muted);"><div class="spinner" style="margin: 0 auto 8px;"></div>Loading audit history...</td></tr>`;
+        }
 
-    const data = await safeApiFetch('/api/media/history');
-    if (!isApiSuccessful(data) || !Array.isArray(data.history)) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--text-muted);">No history records found.</td></tr>`;
-        return;
-    }
+        const data = await safeApiFetch('/api/media/history');
+        if (!isApiSuccessful(data) || !Array.isArray(data.history)) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 20px; color: var(--text-muted);">No history records found.</td></tr>`;
+            return;
+        }
 
-    // Soft filter: Only display logs completed within the last 1 hour without deleting DB records
-    const oneHourAgo = Date.now() - 60 * 60 * 1000;
-    const recentHistory = data.history.filter(row => {
-        const timeStr = row.completed_at || row.created_at;
-        if (!timeStr) return true;
-        const time = new Date(timeStr).getTime();
-        return !isNaN(time) && time >= oneHourAgo;
-    });
+        // Soft filter: Only display logs completed within the last 1 hour without deleting DB records
+        const oneHourAgo = Date.now() - 60 * 60 * 1000;
+        const recentHistory = data.history.filter(row => {
+            const timeStr = row.completed_at || row.created_at;
+            if (!timeStr) return true;
+            const time = new Date(timeStr).getTime();
+            return !isNaN(time) && time >= oneHourAgo;
+        });
 
-    if (recentHistory.length === 0) {
-        if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 25px; color: var(--text-muted);">No media moves in the last 1 hour. Earlier records are preserved in audit storage.</td></tr>`;
-        return;
-    }
+        if (recentHistory.length === 0) {
+            if (tbody) tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; padding: 25px; color: var(--text-muted);">No media moves in the last 1 hour. Earlier records are preserved in audit storage.</td></tr>`;
+            return;
+        }
 
-    if (tbody) {
-        tbody.innerHTML = recentHistory.map(row => {
-            const hash = row.source_sha256 || row.destination_sha256 || '';
-            const hashShort = hash ? `${hash.substring(0, 8)}...${hash.substring(hash.length - 6)}` : 'Verified';
-            const isVerified = row.status === 'moved' || row.status === 'verified';
-            const statusBadge = isVerified ?
-                `<span class="chip quality" style="background: rgba(16, 185, 129, 0.18); color: #34d399; border-color: rgba(16, 185, 129, 0.35);">SHA-256 Verified</span>` :
-                `<span class="chip quality" style="background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);">${escapeHtml(row.status)}</span>`;
+        if (tbody) {
+            tbody.innerHTML = recentHistory.map(row => {
+                const hash = row.source_sha256 || row.destination_sha256 || '';
+                const hashShort = hash ? `${hash.substring(0, 8)}...${hash.substring(hash.length - 6)}` : 'Verified';
+                const isVerified = row.status === 'moved' || row.status === 'verified';
+                const statusBadge = isVerified ?
+                    `<span class="chip quality" style="background: rgba(16, 185, 129, 0.18); color: #34d399; border-color: rgba(16, 185, 129, 0.35);">SHA-256 Verified</span>` :
+                    `<span class="chip quality" style="background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);">${escapeHtml(row.status)}</span>`;
 
-            const dateStr = row.completed_at || row.created_at || '';
-            const formattedDate = dateStr ? new Date(dateStr).toLocaleString() : '-';
-            const srcName = row.source_name || (row.source_path ? row.source_path.split('/').pop() : '') || row.source_path;
-            const dstName = row.destination_path ? row.destination_path.replace('/media/library/', '') : '';
+                const dateStr = row.completed_at || row.created_at || '';
+                const formattedDate = dateStr ? new Date(dateStr).toLocaleString() : '-';
+                const srcName = row.source_name || (row.source_path ? row.source_path.split('/').pop() : '') || row.source_path;
+                const dstName = row.destination_path ? row.destination_path.replace('/media/library/', '') : '';
 
-            return `
-                <tr>
-                    <td style="font-family: monospace; font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(row.source_path)}">${escapeHtml(srcName)}</td>
-                    <td style="font-family: monospace; font-size: 12px; color: var(--text-secondary); max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(row.destination_path)}">${escapeHtml(dstName || row.destination_path)}</td>
-                    <td style="font-family: monospace; font-size: 11px; color: var(--text-muted);" title="${escapeHtml(hash)}">${escapeHtml(hashShort)}</td>
-                    <td>${statusBadge}</td>
-                    <td style="font-size: 12px; color: var(--text-muted);">${escapeHtml(formattedDate)}</td>
-                </tr>
-            `;
-        }).join('');
-    }
+                return `
+                    <tr>
+                        <td style="font-family: monospace; font-size: 12px; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(row.source_path)}">${escapeHtml(srcName)}</td>
+                        <td style="font-family: monospace; font-size: 12px; color: var(--text-secondary); max-width: 250px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;" title="${escapeHtml(row.destination_path)}">${escapeHtml(dstName || row.destination_path)}</td>
+                        <td style="font-family: monospace; font-size: 11px; color: var(--text-muted);" title="${escapeHtml(hash)}">${escapeHtml(hashShort)}</td>
+                        <td>${statusBadge}</td>
+                        <td style="font-size: 12px; color: var(--text-muted);">${escapeHtml(formattedDate)}</td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    }, { lockKey: 'media-load-history' });
 }
 
 // ==========================================================================
@@ -7115,162 +7237,174 @@ function renderOptimizerQueue(jobs) {
                 </td>
                 <td style="text-align: right;">
                     ${isActive ? 
-                        `<button class="btn-header" onclick="cancelOptimizerJob('${job.id}')" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px;">Cancel</button>` : 
-                        `<button class="btn-header" onclick="cancelOptimizerJob('${job.id}')" style="color: var(--text-muted); padding: 3px 8px; font-size: 11px;">Remove</button>`}
+                        `<button class="btn-header" onclick="cancelOptimizerJob('${job.id}', this)" style="color: var(--accent-rose); padding: 3px 8px; font-size: 11px;">Cancel</button>` : 
+                        `<button class="btn-header" onclick="cancelOptimizerJob('${job.id}', this)" style="color: var(--text-muted); padding: 3px 8px; font-size: 11px;">Remove</button>`}
                 </td>
             </tr>
         `;
     }).join('');
 }
 
-async function loadOptimizerData() {
-    const unoptTbody = document.getElementById('unoptimizedTableBody');
+async function loadOptimizerData(btnEl = null) {
+    return withButtonLoading(btnEl, 'Loading...', async () => {
+        const unoptTbody = document.getElementById('unoptimizedTableBody');
 
-    const data = await safeApiFetch('/api/optimize/list');
-    if (!isApiSuccessful(data)) {
-        if (unoptTbody) unoptTbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(data?.error || data?.message || 'Failed to load library optimization data')}</td></tr>`;
-        return;
-    }
-
-    const totalFiles = data.stats?.total_files ?? data.total_videos ?? 0;
-    const optFiles = data.stats?.already_optimised ?? data.already_optimised_count ?? 0;
-    const needsOptFiles = data.stats?.not_optimised ?? data.not_optimised_count ?? 0;
-    const jobs = data.jobs || [];
-    const activeJobs = data.stats?.active_jobs ?? jobs.filter(j => ['queued', 'running', 'renamed', 'output_verified', 'verified'].includes(j.status)).length;
-
-    // Update metrics
-    const totalEl = document.getElementById('metricOptTotalScanned');
-    if (totalEl) totalEl.textContent = totalFiles;
-    const optEl = document.getElementById('metricOptOptimizedCount');
-    if (optEl) optEl.textContent = optFiles;
-    const needsOptEl = document.getElementById('metricOptNeedsOptCount');
-    if (needsOptEl) needsOptEl.textContent = needsOptFiles;
-    const queueEl = document.getElementById('metricOptQueueCount');
-    if (queueEl) queueEl.textContent = activeJobs;
-
-    const optBadge = document.getElementById('optimizerPendingBadge');
-    if (optBadge) {
-        optBadge.textContent = needsOptFiles;
-        optBadge.style.display = needsOptFiles > 0 ? 'inline-block' : 'none';
-    }
-
-    unoptimizedMediaItems = data.not_optimised || [];
-
-    // Render unoptimized candidates
-    if (unoptTbody) {
-        if (unoptimizedMediaItems.length === 0) {
-            unoptTbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 25px; color: var(--accent-emerald);">All media files in your library are already 720p or HEVC encoded!</td></tr>`;
-        } else {
-            unoptTbody.innerHTML = unoptimizedMediaItems.map(item => {
-                const height = item.height ? `${item.height}p` : 'Unknown';
-                const sizeMb = Math.round((item.size || 0) / (1024 * 1024));
-                const sizeStr = item.size_str || (sizeMb > 1024 ? `${(sizeMb / 1024).toFixed(1)} GB` : `${sizeMb} MB`);
-                const isAlreadyQueued = (data.active_by_path && !!data.active_by_path[item.path]) ||
-                                        (item.job_status && !['completed', 'failed'].includes(item.job_status));
-
-                return `
-                    <tr>
-                        <td>
-                            <div style="font-weight: 600; color: #fff; font-size: 13px;">${escapeHtml(item.relative_path || item.relative || item.path.split('/').pop())}</div>
-                        </td>
-                        <td><span class="chip quality" style="background: rgba(239, 68, 68, 0.18); color: #f87171; border-color: rgba(239, 68, 68, 0.35);">${escapeHtml(height)}</span></td>
-                        <td><span style="font-family: monospace; font-size: 12px; color: var(--text-secondary);">${escapeHtml(item.codec || 'video')}</span></td>
-                        <td class="tabular-nums" style="font-size: 12px;">${escapeHtml(sizeStr)}</td>
-                        <td>
-                            ${isAlreadyQueued ? 
-                                `<span class="chip quality" style="background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);">Queued / Running</span>` : 
-                                `<span class="chip quality" style="background: rgba(100, 116, 139, 0.18); color: #94a3b8; border-color: rgba(100, 116, 139, 0.35);">Candidate</span>`}
-                        </td>
-                        <td style="text-align: right;">
-                            ${isAlreadyQueued ? 
-                                `<button class="btn-header" disabled style="opacity: 0.5;">In Queue</button>` : 
-                                `<button class="btn-header primary" onclick="queueOptimization('${encodeURIComponent(item.path)}')" style="padding: 4px 10px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">
-                                    <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
-                                    Optimize
-                                </button>`}
-                        </td>
-                    </tr>
-                `;
-            }).join('');
+        const data = await safeApiFetch('/api/optimize/list');
+        if (!isApiSuccessful(data)) {
+            if (unoptTbody) unoptTbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 20px; color: var(--accent-rose);">${escapeHtml(data?.error || data?.message || 'Failed to load library optimization data')}</td></tr>`;
+            return;
         }
-    }
 
-    renderOptimizerQueue(jobs);
+        const totalFiles = data.stats?.total_files ?? data.total_videos ?? 0;
+        const optFiles = data.stats?.already_optimised ?? data.already_optimised_count ?? 0;
+        const needsOptFiles = data.stats?.not_optimised ?? data.not_optimised_count ?? 0;
+        const jobs = data.jobs || [];
+        const activeJobs = data.stats?.active_jobs ?? jobs.filter(j => ['queued', 'running', 'renamed', 'output_verified', 'verified'].includes(j.status)).length;
 
-    if (activeJobs > 0 && !optimizerPollTimer) {
-        startOptimizerPolling();
-    }
+        // Update metrics
+        const totalEl = document.getElementById('metricOptTotalScanned');
+        if (totalEl) totalEl.textContent = totalFiles;
+        const optEl = document.getElementById('metricOptOptimizedCount');
+        if (optEl) optEl.textContent = optFiles;
+        const needsOptEl = document.getElementById('metricOptNeedsOptCount');
+        if (needsOptEl) needsOptEl.textContent = needsOptFiles;
+        const queueEl = document.getElementById('metricOptQueueCount');
+        if (queueEl) queueEl.textContent = activeJobs;
+
+        const optBadge = document.getElementById('optimizerPendingBadge');
+        if (optBadge) {
+            optBadge.textContent = needsOptFiles;
+            optBadge.style.display = needsOptFiles > 0 ? 'inline-block' : 'none';
+        }
+
+        unoptimizedMediaItems = data.not_optimised || [];
+
+        // Render unoptimized candidates
+        if (unoptTbody) {
+            if (unoptimizedMediaItems.length === 0) {
+                unoptTbody.innerHTML = `<tr><td colspan="6" style="text-align:center; padding: 25px; color: var(--accent-emerald);">All media files in your library are already 720p or HEVC encoded!</td></tr>`;
+            } else {
+                unoptTbody.innerHTML = unoptimizedMediaItems.map(item => {
+                    const height = item.height ? `${item.height}p` : 'Unknown';
+                    const sizeMb = Math.round((item.size || 0) / (1024 * 1024));
+                    const sizeStr = item.size_str || (sizeMb > 1024 ? `${(sizeMb / 1024).toFixed(1)} GB` : `${sizeMb} MB`);
+                    const isAlreadyQueued = (data.active_by_path && !!data.active_by_path[item.path]) ||
+                                            (item.job_status && !['completed', 'failed'].includes(item.job_status));
+
+                    return `
+                        <tr>
+                            <td>
+                                <div style="font-weight: 600; color: #fff; font-size: 13px;">${escapeHtml(item.relative_path || item.relative || item.path.split('/').pop())}</div>
+                            </td>
+                            <td><span class="chip quality" style="background: rgba(239, 68, 68, 0.18); color: #f87171; border-color: rgba(239, 68, 68, 0.35);">${escapeHtml(height)}</span></td>
+                            <td><span style="font-family: monospace; font-size: 12px; color: var(--text-secondary);">${escapeHtml(item.codec || 'video')}</span></td>
+                            <td class="tabular-nums" style="font-size: 12px;">${escapeHtml(sizeStr)}</td>
+                            <td>
+                                ${isAlreadyQueued ? 
+                                    `<span class="chip quality" style="background: rgba(245, 158, 11, 0.18); color: #fbbf24; border-color: rgba(245, 158, 11, 0.35);">Queued / Running</span>` : 
+                                    `<span class="chip quality" style="background: rgba(100, 116, 139, 0.18); color: #94a3b8; border-color: rgba(100, 116, 139, 0.35);">Candidate</span>`}
+                            </td>
+                            <td style="text-align: right;">
+                                ${isAlreadyQueued ? 
+                                    `<button class="btn-header" disabled style="opacity: 0.5;">In Queue</button>` : 
+                                    `<button class="btn-header primary" onclick="queueOptimization('${encodeURIComponent(item.path)}', this)" style="padding: 4px 10px; font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px;">
+                                        <svg class="tabler-icon" viewBox="0 0 24 24" style="width:13px;height:13px;"><path d="M13 3l0 7l6 0l-8 11l0 -7l-6 0l8 -11"/></svg>
+                                        Optimize
+                                    </button>`}
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        }
+
+        renderOptimizerQueue(jobs);
+
+        if (activeJobs > 0 && !optimizerPollTimer) {
+            startOptimizerPolling();
+        }
+    }, { lockKey: 'opt-load-data' });
 }
 
-async function triggerOptimizerScan() {
-    showToast('Triggering library scan in background...', 'info');
-    const res = await safeApiFetch('/api/optimize/scan', { method: 'POST' });
-    if (isApiSuccessful(res)) {
-        showToast(res.message || 'Library scan started', 'success');
-        startOptimizerPolling();
-    } else {
-        showToast(res?.error || res?.message || 'Failed to start library scan', 'error');
-    }
-}
-
-async function queueOptimization(encodedPath) {
-    try {
-        const path = decodeURIComponent(encodedPath);
-        showToast('Adding to FFmpeg transcode queue...', 'info');
-        const res = await safeApiFetch('/api/optimize/queue', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ paths: [path], files: [path] })
-        });
+async function triggerOptimizerScan(btnEl = null) {
+    return withButtonLoading(btnEl, 'Scanning...', async () => {
+        showToast('Triggering library scan in background...', 'info');
+        const res = await safeApiFetch('/api/optimize/scan', { method: 'POST' });
         if (isApiSuccessful(res)) {
-            showToast(res.message || 'Queued for 720p H.264 optimization', 'success');
-            loadOptimizerData();
+            showToast(res.message || 'Library scan started', 'success');
             startOptimizerPolling();
         } else {
-            showToast(res?.error || res?.message || 'Failed to queue file', 'error');
+            showToast(res?.error || res?.message || 'Failed to start library scan', 'error');
         }
-    } catch (e) {
-        showToast(e.message, 'error');
-    }
+    }, { lockKey: 'opt-scan' });
 }
 
-async function queueAllUnoptimized() {
+async function queueOptimization(encodedPath, btnEl = null) {
+    return withButtonLoading(btnEl, 'Queueing...', async () => {
+        try {
+            const path = decodeURIComponent(encodedPath);
+            showToast('Adding to FFmpeg transcode queue...', 'info');
+            const res = await safeApiFetch('/api/optimize/queue', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ paths: [path], files: [path] })
+            });
+            if (isApiSuccessful(res)) {
+                showToast(res.message || 'Queued for 720p H.264 optimization', 'success');
+                await loadOptimizerData();
+                startOptimizerPolling();
+            } else {
+                showToast(res?.error || res?.message || 'Failed to queue file', 'error');
+            }
+        } catch (e) {
+            showToast(e.message, 'error');
+        }
+    }, { lockKey: `opt-queue-${encodedPath.slice(0, 64)}` });
+}
+
+async function queueAllUnoptimized(btnEl = null) {
     if (!unoptimizedMediaItems || unoptimizedMediaItems.length === 0) {
         showToast('No unoptimized files to queue', 'info');
         return;
     }
-    const paths = unoptimizedMediaItems.map(i => i.path);
-    showToast(`Queueing ${paths.length} files for background optimization...`, 'info');
-    const res = await safeApiFetch('/api/optimize/queue', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ paths: paths, files: paths })
-    });
-    if (isApiSuccessful(res)) {
-        showToast(res.message || `Queued ${paths.length} files`, 'success');
-        loadOptimizerData();
-        startOptimizerPolling();
-    } else {
-        showToast(res?.error || res?.message || 'Failed to queue files', 'error');
-    }
+    return withButtonLoading(btnEl, 'Queueing...', async () => {
+        const paths = unoptimizedMediaItems.map(i => i.path);
+        showToast(`Queueing ${paths.length} files for background optimization...`, 'info');
+        const res = await safeApiFetch('/api/optimize/queue', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ paths: paths, files: paths })
+        });
+        if (isApiSuccessful(res)) {
+            showToast(res.message || `Queued ${paths.length} files`, 'success');
+            await loadOptimizerData();
+            startOptimizerPolling();
+        } else {
+            showToast(res?.error || res?.message || 'Failed to queue files', 'error');
+        }
+    }, { lockKey: 'opt-queue-all' });
 }
 
-async function cancelOptimizerJob(jobId) {
-    const res = await safeApiFetch(`/api/optimize/cancel/${encodeURIComponent(jobId)}`, { method: 'POST' });
-    if (isApiSuccessful(res)) {
-        showToast(res.message || 'Job cancelled', 'info');
-        loadOptimizerData();
-    } else {
-        showToast(res?.error || res?.message || 'Failed to cancel job', 'error');
-    }
+async function cancelOptimizerJob(jobId, btnEl = null) {
+    return withButtonLoading(btnEl, 'Updating...', async () => {
+        const res = await safeApiFetch(`/api/optimize/cancel/${encodeURIComponent(jobId)}`, { method: 'POST' });
+        if (isApiSuccessful(res)) {
+            showToast(res.message || 'Job cancelled', 'info');
+            await loadOptimizerData();
+        } else {
+            showToast(res?.error || res?.message || 'Failed to cancel job', 'error');
+        }
+    }, { lockKey: `opt-cancel-${jobId}` });
 }
 
-async function clearOptimizerHistory() {
-    const res = await safeApiFetch('/api/optimize/clear-history', { method: 'POST' });
-    if (isApiSuccessful(res)) {
-        showToast('Optimization history cleared', 'success');
-        loadOptimizerData();
-    }
+async function clearOptimizerHistory(btnEl = null) {
+    return withButtonLoading(btnEl, 'Clearing...', async () => {
+        const res = await safeApiFetch('/api/optimize/clear-history', { method: 'POST' });
+        if (isApiSuccessful(res)) {
+            showToast('Optimization history cleared', 'success');
+            await loadOptimizerData();
+        }
+    }, { lockKey: 'opt-clear-hist' });
 }
 
 function startOptimizerPolling() {
@@ -7315,6 +7449,16 @@ async function loadOptimizerStatus() {
         optimizerPollTimer = null;
     }
 }
+
+// Expose Download Station & Stream Inspector globals for inline onclick
+window.loadDownloadHistory = loadDownloadHistory;
+window.pauseDownload = pauseDownload;
+window.resumeDownload = resumeDownload;
+window.retryDownload = retryDownload;
+window.cancelDownload = cancelDownload;
+window.clearFailedDownloads = clearFailedDownloads;
+window.clearAllDownloads = clearAllDownloads;
+window.openStreamInspector = openStreamInspector;
 
 // Expose Media Mover & Optimizer globals for inline onclick
 window.scanPendingMedia = scanPendingMedia;
