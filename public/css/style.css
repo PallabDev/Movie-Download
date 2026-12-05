@@ -5497,7 +5497,7 @@ h1, h2, h3, h4, h5, h6 {
     position: fixed;
     bottom: 20px;
     right: 20px;
-    z-index: 9500;
+    z-index: 9900;
     display: flex;
     flex-direction: column;
     gap: 10px;
@@ -5517,6 +5517,38 @@ h1, h2, h3, h4, h5, h6 {
     padding: 14px 16px;
     box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55);
     color: #fff;
+}
+
+.lib-del-countdown-cancel-btn {
+    background: #ffffff;
+    color: #111827;
+    font-weight: 700;
+    font-size: 13px;
+    padding: 9px 18px;
+    min-height: 38px;
+    border-radius: 8px;
+    border: none;
+    cursor: pointer;
+    touch-action: manipulation;
+    user-select: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    transition: background-color 0.12s ease, transform 0.08s ease;
+}
+
+.lib-del-countdown-cancel-btn:hover:not(:disabled) {
+    background: #fee2e2;
+    color: #991b1b;
+}
+
+.lib-del-countdown-cancel-btn:active:not(:disabled) {
+    transform: scale(0.97);
+}
+
+.lib-del-countdown-cancel-btn:disabled {
+    opacity: 0.7;
+    cursor: wait;
 }
 
 .lib-del-countdown-bar-track {

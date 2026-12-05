@@ -3908,16 +3908,32 @@ function showPhysicalDeletionConfirmModal({
     });
 }
 
+const recentlyCancelledBatchIds = new Set();
+
 function registerScheduledDeletionBatch(batch) {
-    if (!batch || !batch.batchId) return;
-    const executeAtMs = batch.executeAtMs || (Date.now() + Number(batch.remainingMs || 10000));
-    activeScheduledBatchesMap.set(batch.batchId, {
-        ...batch,
-        executeAtMs,
-        totalDurationMs: 10000,
-        cancelling: false,
-        finalizing: false
-    });
+    if (!batch || !batch.batchId || recentlyCancelledBatchIds.has(batch.batchId)) return;
+    const existing = activeScheduledBatchesMap.get(batch.batchId);
+    if (existing && (existing.cancelling || existing.finalizing)) return;
+
+    const remainingMs = Number.isFinite(Number(batch.remainingMs))
+        ? Math.max(0, Number(batch.remainingMs))
+        : (Number.isFinite(Number(batch.delaySeconds)) ? Number(batch.delaySeconds) * 1000 : 10000);
+    if (remainingMs <= 0) return;
+
+    if (!existing) {
+        const clientExecuteAtMs = Date.now() + remainingMs;
+        activeScheduledBatchesMap.set(batch.batchId, {
+            ...batch,
+            executeAtMs: clientExecuteAtMs,
+            totalDurationMs: Math.max(10000, remainingMs),
+            cancelling: false,
+            finalizing: false
+        });
+    } else {
+        // Keep stable local timer & button DOM; only refresh item metadata if needed
+        existing.items = batch.items || existing.items;
+        existing.totalSizeBytes = batch.totalSizeBytes ?? existing.totalSizeBytes;
+    }
     renderScheduledDeletionCountdownBanner();
     ensureDeletionCountdownTicker();
 }
@@ -3935,6 +3951,59 @@ function ensureDeletionCountdownTicker() {
     }, 100);
 }
 
+// Allow pressing Escape during an active deletion countdown (when no modal is open) to cancel immediately
+window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || activeScheduledBatchesMap.size === 0) return;
+    const openModal = document.querySelector('.modal-backdrop.active, .confirm-modal-backdrop.active');
+    if (openModal) return;
+    const batches = Array.from(activeScheduledBatchesMap.values()).filter(b => !b.cancelling && !b.finalizing);
+    if (batches.length > 0) {
+        e.preventDefault();
+        cancelScheduledLibraryBatch(batches[batches.length - 1].batchId);
+    }
+});
+
+function createScheduledCountdownCardElement(b) {
+    const itemCount = (b.items || []).length;
+    const label = itemCount === 1
+        ? `"${b.items[0].title}"`
+        : `${itemCount} library items (${formatBytesHuman(b.totalSizeBytes)})`;
+    const pathsText = (b.items || []).slice(0, 2).map(x => escapeHtml(x.physicalPath)).join(', ')
+        + (itemCount > 2 ? ` +${itemCount - 2} more` : '');
+
+    const card = document.createElement('div');
+    card.className = 'lib-del-countdown-card';
+    card.dataset.batchId = b.batchId;
+    card.dataset.label = label;
+    card.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
+            <div style="min-width: 0; flex: 1;">
+                <div data-role="title" style="font-size: 13.5px; font-weight: 700; color: #fff;"></div>
+                <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px; word-break: break-word;">${pathsText}</div>
+            </div>
+            <span data-role="chip" class="chip" style="background: rgba(244,63,94,0.22); color: #fda4af; font-weight: 700; flex-shrink: 0;">10s</span>
+        </div>
+        <div class="lib-del-countdown-bar-track">
+            <div data-role="bar" class="lib-del-countdown-bar-fill" style="width: 100%;"></div>
+        </div>
+        <div data-role="footer" style="display: flex; justify-content: flex-end; align-items: center; gap: 8px;">
+            <button type="button" data-role="cancel-btn" class="btn-header lib-del-countdown-cancel-btn">Cancel Deletion</button>
+            <span data-role="exec-msg" style="display: none; font-size: 11.5px; color: var(--text-muted);">Executing disk cleanup...</span>
+        </div>
+    `;
+
+    const cancelBtn = card.querySelector('[data-role="cancel-btn"]');
+    if (cancelBtn) {
+        // Trigger cleanly on click without DOM destruction breaking mousedown -> mouseup
+        cancelBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            cancelScheduledLibraryBatch(b.batchId);
+        });
+    }
+    return card;
+}
+
 function renderScheduledDeletionCountdownBanner() {
     const host = document.getElementById('libraryDeletionCountdownHost');
     if (!host) return;
@@ -3949,47 +4018,71 @@ function renderScheduledDeletionCountdownBanner() {
     host.classList.remove('hidden');
     const now = Date.now();
     const expiredBatchIds = [];
+    const activeIds = new Set(batches.map(b => b.batchId));
 
-    host.innerHTML = batches.map(b => {
+    // Remove DOM cards for batches no longer active
+    Array.from(host.children).forEach((child) => {
+        const bId = child.getAttribute('data-batch-id');
+        if (!bId || !activeIds.has(bId)) {
+            child.remove();
+        }
+    });
+
+    for (const b of batches) {
+        let card = Array.from(host.children).find(el => el.getAttribute('data-batch-id') === b.batchId);
+        if (!card) {
+            card = createScheduledCountdownCardElement(b);
+            host.appendChild(card);
+        }
+
+        const label = card.dataset.label || 'selected item(s)';
         const remMs = Math.max(0, b.executeAtMs - now);
         const remSec = Math.ceil(remMs / 1000);
         const pct = Math.max(0, Math.min(100, (remMs / (b.totalDurationMs || 10000)) * 100));
-        const itemCount = (b.items || []).length;
-        const label = itemCount === 1
-            ? `"${b.items[0].title}"`
-            : `${itemCount} library items (${formatBytesHuman(b.totalSizeBytes)})`;
 
-        if (remMs <= 0 && !b.finalizing) {
+        if (!b.cancelling && remMs <= 0 && !b.finalizing) {
             b.finalizing = true;
             expiredBatchIds.push(b.batchId);
         }
 
-        return `
-            <div class="lib-del-countdown-card">
-                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;">
-                    <div>
-                        <div style="font-size: 13px; font-weight: 700; color: #fff;">
-                            ${remMs > 0 ? `Deleting ${escapeHtml(label)} in ${remSec}s...` : `Deleting ${escapeHtml(label)} from disk...`}
-                        </div>
-                        <div style="font-size: 11.5px; color: var(--text-secondary); margin-top: 2px;">
-                            ${(b.items || []).slice(0, 2).map(x => escapeHtml(x.physicalPath)).join(', ')}${itemCount > 2 ? ` +${itemCount - 2} more` : ''}
-                        </div>
-                    </div>
-                    <span class="chip" style="background: rgba(244,63,94,0.2); color: #fda4af; font-weight: 700;">${remSec}s</span>
-                </div>
-                <div class="lib-del-countdown-bar-track">
-                    <div class="lib-del-countdown-bar-fill" style="width: ${pct.toFixed(1)}%;"></div>
-                </div>
-                <div style="display: flex; justify-content: flex-end; gap: 8px;">
-                    ${remMs > 0 ? `
-                        <button type="button" class="btn-header" onclick="cancelScheduledLibraryBatch('${escapeHtml(b.batchId)}')" ${b.cancelling ? 'disabled' : ''} style="background: #fff; color: #111827; font-weight: 700; padding: 5px 14px;">
-                            ${b.cancelling ? 'Cancelling...' : `Cancel Deletion (${remSec}s)`}
-                        </button>
-                    ` : `<span style="font-size: 11.5px; color: var(--text-muted);">Executing disk cleanup...</span>`}
-                </div>
-            </div>
-        `;
-    }).join('');
+        const titleEl = card.querySelector('[data-role="title"]');
+        const chipEl = card.querySelector('[data-role="chip"]');
+        const barEl = card.querySelector('[data-role="bar"]');
+        const cancelBtn = card.querySelector('[data-role="cancel-btn"]');
+        const execMsgEl = card.querySelector('[data-role="exec-msg"]');
+
+        if (b.cancelling) {
+            if (titleEl) titleEl.textContent = `Cancelling deletion of ${label}...`;
+            if (chipEl) chipEl.textContent = 'Stopping';
+            if (cancelBtn) {
+                cancelBtn.disabled = true;
+                cancelBtn.textContent = 'Stopping...';
+                cancelBtn.style.display = 'inline-flex';
+            }
+            if (execMsgEl) execMsgEl.style.display = 'none';
+            continue;
+        }
+
+        if (titleEl) {
+            titleEl.textContent = remMs > 0
+                ? `Deleting ${label} in ${remSec}s...`
+                : `Deleting ${label} from disk...`;
+        }
+        if (chipEl) chipEl.textContent = `${remSec}s`;
+        if (barEl) barEl.style.width = `${pct.toFixed(1)}%`;
+
+        if (remMs > 0) {
+            if (cancelBtn) {
+                cancelBtn.style.display = 'inline-flex';
+                cancelBtn.disabled = false;
+                cancelBtn.textContent = `Cancel Deletion (${remSec}s) [Esc]`;
+            }
+            if (execMsgEl) execMsgEl.style.display = 'none';
+        } else {
+            if (cancelBtn) cancelBtn.style.display = 'none';
+            if (execMsgEl) execMsgEl.style.display = 'inline';
+        }
+    }
 
     for (const bId of expiredBatchIds) {
         setTimeout(() => finalizeExpiredDeletionBatch(bId), 700);
@@ -4016,19 +4109,21 @@ async function finalizeExpiredDeletionBatch(batchId) {
 
 async function cancelScheduledLibraryBatch(batchId) {
     const batch = activeScheduledBatchesMap.get(batchId);
+    if (batch && batch.cancelling) return;
+    recentlyCancelledBatchIds.add(batchId);
+    setTimeout(() => recentlyCancelledBatchIds.delete(batchId), 60000);
+
     if (batch) {
         batch.cancelling = true;
         renderScheduledDeletionCountdownBanner();
     }
 
     try {
-        const res = await fetch('/api/admin/library-deletions/cancel', {
+        const data = await safeApiFetch('/api/admin/library-deletions/cancel', {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            credentials: 'include',
+            keepalive: true,
             body: JSON.stringify({ batchId })
         });
-        const data = await res.json();
         activeScheduledBatchesMap.delete(batchId);
         renderScheduledDeletionCountdownBanner();
 
@@ -4044,7 +4139,9 @@ async function cancelScheduledLibraryBatch(batchId) {
             loadModRemovalRequestsPage();
         }
     } catch (err) {
-        showToast(err.message, 'error');
+        activeScheduledBatchesMap.delete(batchId);
+        renderScheduledDeletionCountdownBanner();
+        showToast(err.message || 'Failed to cancel deletion', 'error');
     }
 }
 

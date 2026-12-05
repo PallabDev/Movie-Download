@@ -362,6 +362,7 @@ interface ScheduledLibraryDeletionBatch {
 }
 
 const scheduledLibraryDeletionBatches = new Map<string, ScheduledLibraryDeletionBatch>();
+const cancelledLibraryBatchIds = new Set<string>();
 
 function extractLibraryRelativeFolderFromJellyfinPath(jfPath?: string): string | null {
     if (!jfPath || typeof jfPath !== "string") return null;
@@ -494,25 +495,34 @@ async function executeScheduledLibraryDeletionBatch(batchId: string) {
     const batch = scheduledLibraryDeletionBatches.get(batchId);
     if (!batch) return;
     scheduledLibraryDeletionBatches.delete(batchId);
+    if (cancelledLibraryBatchIds.has(batchId)) return;
 
     try {
+        // Atomically transition still-scheduled rows to 'deleting' so a concurrent cancel cannot race
         const stillScheduled = await db
-            .select()
-            .from(schema.libraryDeletionRequests)
+            .update(schema.libraryDeletionRequests)
+            .set({ status: "deleting", updatedAt: new Date() })
             .where(and(
                 eq(schema.libraryDeletionRequests.batchId, batchId),
                 eq(schema.libraryDeletionRequests.status, "scheduled")
-            ));
+            ))
+            .returning();
 
         if (stillScheduled.length === 0) {
             return;
         }
 
-        const activeIds = stillScheduled.map((r) => r.id);
-        await db
-            .update(schema.libraryDeletionRequests)
-            .set({ status: "deleting", updatedAt: new Date() })
-            .where(inArray(schema.libraryDeletionRequests.id, activeIds));
+        if (cancelledLibraryBatchIds.has(batchId)) {
+            await Promise.all([
+                db.update(schema.libraryDeletionRequests)
+                    .set({ status: "pending", batchId: null, scheduledDeleteAt: null, approvedBy: null, approvedByName: null, updatedAt: new Date() })
+                    .where(and(eq(schema.libraryDeletionRequests.batchId, batchId), eq(schema.libraryDeletionRequests.status, "deleting"), sql`share_link_id IS NOT NULL`)),
+                db.update(schema.libraryDeletionRequests)
+                    .set({ status: "cancelled", batchId: null, scheduledDeleteAt: null, updatedAt: new Date() })
+                    .where(and(eq(schema.libraryDeletionRequests.batchId, batchId), eq(schema.libraryDeletionRequests.status, "deleting"), sql`share_link_id IS NULL`))
+            ]);
+            return;
+        }
 
         const targetPaths = Array.from(new Set(stillScheduled.map((r) => r.physicalPath)));
         const mmRes = await fetch(`${MEDIA_MANAGER_URL}/api/library/delete`, {
@@ -659,6 +669,7 @@ async function scheduleLibraryDeletionBatch(params: {
     return {
         batchId,
         executeAtMs,
+        remainingMs: LIBRARY_DELETE_DELAY_MS,
         delaySeconds: Math.round(LIBRARY_DELETE_DELAY_MS / 1000),
         requestIds,
         targetPaths,
@@ -670,8 +681,20 @@ async function scheduleLibraryDeletionBatch(params: {
 async function cancelScheduledLibraryDeletion(options: { batchId?: string; requestId?: number }): Promise<{ cancelledCount: number }> {
     const targetBatchIds = new Set<string>();
 
-    if (options.batchId && scheduledLibraryDeletionBatches.has(options.batchId)) {
-        targetBatchIds.add(options.batchId);
+    if (options.batchId) {
+        if (scheduledLibraryDeletionBatches.has(options.batchId)) {
+            targetBatchIds.add(options.batchId);
+        } else {
+            const dbMatch = await db
+                .select({ batchId: schema.libraryDeletionRequests.batchId })
+                .from(schema.libraryDeletionRequests)
+                .where(and(
+                    eq(schema.libraryDeletionRequests.batchId, options.batchId),
+                    eq(schema.libraryDeletionRequests.status, "scheduled")
+                ))
+                .limit(1);
+            if (dbMatch[0]?.batchId) targetBatchIds.add(dbMatch[0].batchId);
+        }
     } else if (options.requestId) {
         for (const [bId, batch] of scheduledLibraryDeletionBatches.entries()) {
             if (batch.requestIds.includes(options.requestId)) {
@@ -695,35 +718,46 @@ async function cancelScheduledLibraryDeletion(options: { batchId?: string; reque
     const now = new Date();
 
     for (const bId of targetBatchIds) {
+        cancelledLibraryBatchIds.add(bId);
+        setTimeout(() => cancelledLibraryBatchIds.delete(bId), 60_000).unref?.();
         const batch = scheduledLibraryDeletionBatches.get(bId);
         if (batch) {
             clearTimeout(batch.timer);
             scheduledLibraryDeletionBatches.delete(bId);
         }
 
-        const scheduledRows = await db
-            .select()
-            .from(schema.libraryDeletionRequests)
-            .where(and(
-                eq(schema.libraryDeletionRequests.batchId, bId),
-                eq(schema.libraryDeletionRequests.status, "scheduled")
-            ));
-
-        for (const row of scheduledRows) {
-            const nextStatus = row.shareLinkId ? "pending" : "cancelled";
-            await db
-                .update(schema.libraryDeletionRequests)
+        const [restoredPending, markedCancelled] = await Promise.all([
+            db.update(schema.libraryDeletionRequests)
                 .set({
-                    status: nextStatus,
+                    status: "pending",
                     batchId: null,
                     scheduledDeleteAt: null,
-                    approvedBy: row.shareLinkId ? null : row.approvedBy,
-                    approvedByName: row.shareLinkId ? null : row.approvedByName,
+                    approvedBy: null,
+                    approvedByName: null,
                     updatedAt: now,
                 })
-                .where(eq(schema.libraryDeletionRequests.id, row.id));
-            cancelledCount++;
-        }
+                .where(and(
+                    eq(schema.libraryDeletionRequests.batchId, bId),
+                    eq(schema.libraryDeletionRequests.status, "scheduled"),
+                    sql`${schema.libraryDeletionRequests.shareLinkId} IS NOT NULL`
+                ))
+                .returning({ id: schema.libraryDeletionRequests.id }),
+            db.update(schema.libraryDeletionRequests)
+                .set({
+                    status: "cancelled",
+                    batchId: null,
+                    scheduledDeleteAt: null,
+                    updatedAt: now,
+                })
+                .where(and(
+                    eq(schema.libraryDeletionRequests.batchId, bId),
+                    eq(schema.libraryDeletionRequests.status, "scheduled"),
+                    sql`${schema.libraryDeletionRequests.shareLinkId} IS NULL`
+                ))
+                .returning({ id: schema.libraryDeletionRequests.id }),
+        ]);
+
+        cancelledCount += restoredPending.length + markedCancelled.length;
     }
 
     return { cancelledCount };
