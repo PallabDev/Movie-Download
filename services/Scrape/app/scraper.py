@@ -1392,48 +1392,54 @@ class CloudflareScraper:
             except Exception as gpdl_err:
                 print(f"[SCRAPER] gpdl/worker redirect unwrap warning: {gpdl_err}")
 
-        # HBLinks URL (e.g. hblinks.lol/archives/...) — resolve ALL mirrors concurrently
+        # HBLinks URL (e.g. hblinks.lol/archives/...) — retry transient connect timeouts & resolve ALL mirrors concurrently
         if "hblinks." in url_lower:
-            try:
-                async with AsyncSession(impersonate=impersonate, verify=False) as session:
-                    hb_fetch = await cls._safe_fetch_page_or_file(session, target_url, {**headers, "Referer": norm_in}, timeout=15)
-                    if hb_fetch.get("direct_file_url"):
-                        return {
-                            "source_url": target_url,
-                            "filename": "Direct Download File",
-                            "final_downloads": [{
-                                "server_name": "Download [Direct Fast CDN]",
-                                "server_type": "💾 Direct Fast CDN",
-                                "download_url": hb_fetch["direct_file_url"]
-                            }],
-                            "total_servers": 1,
-                            "is_streamable": True
-                        }
-                    hb_soup = BeautifulSoup(hb_fetch["text"], "html.parser")
-                    base_hb = hb_fetch["url"]
-                    inner_links: List[str] = []
-                    for a in hb_soup.find_all("a"):
-                        raw_h = (a.get("href") or "").strip()
-                        if not raw_h or raw_h.startswith("#"):
-                            continue
-                        h = urllib.parse.urljoin(base_hb, raw_h)
-                        hl = h.lower()
-                        if cls._is_homepage_or_nav_url(h):
-                            continue
-                        if "hblinks." in hl and "/archives/" not in hl and "/file/" not in hl:
-                            continue
-                        if any(k in hl for k in [
-                            "hubcloud", "hubdrive", "hubcdn", "hdstream4u", "pixeldrain", "workers.dev", "r2.",
-                            "multicloudlinks", "multidownload", "dr1.", "linkrit", "gdflix", "gdirect",
-                            "fastdl", "vcloud", "hubstream", "gamerxyt", "filepress", "buzzheavier", "gofile", "drive", "filesdl"
-                        ]):
-                            inner_links.append(h)
+            for hb_attempt in range(2):
+                try:
+                    async with AsyncSession(impersonate=impersonate, verify=False) as session:
+                        hb_fetch = await cls._safe_fetch_page_or_file(session, target_url, {**headers, "Referer": norm_in}, timeout=10)
+                        if hb_fetch.get("direct_file_url"):
+                            return {
+                                "source_url": target_url,
+                                "filename": "Direct Download File",
+                                "final_downloads": [{
+                                    "server_name": "Download [Direct Fast CDN]",
+                                    "server_type": "💾 Direct Fast CDN",
+                                    "download_url": hb_fetch["direct_file_url"]
+                                }],
+                                "total_servers": 1,
+                                "is_streamable": True
+                            }
+                        if hb_fetch.get("status", 0) >= 500 or not hb_fetch.get("text"):
+                            raise RuntimeError(f"Empty or {hb_fetch.get('status')} response from hblinks")
+                        hb_soup = BeautifulSoup(hb_fetch["text"], "html.parser")
+                        base_hb = hb_fetch["url"]
+                        inner_links: List[str] = []
+                        for a in hb_soup.find_all("a"):
+                            raw_h = (a.get("href") or "").strip()
+                            if not raw_h or raw_h.startswith("#"):
+                                continue
+                            h = urllib.parse.urljoin(base_hb, raw_h)
+                            hl = h.lower()
+                            if cls._is_homepage_or_nav_url(h):
+                                continue
+                            if "hblinks." in hl and "/archives/" not in hl and "/file/" not in hl:
+                                continue
+                            if any(k in hl for k in [
+                                "hubcloud", "hubdrive", "hubcdn", "hdstream4u", "pixeldrain", "workers.dev", "r2.",
+                                "multicloudlinks", "multidownload", "dr1.", "linkrit", "gdflix", "gdirect",
+                                "fastdl", "vcloud", "hubstream", "gamerxyt", "filepress", "buzzheavier", "gofile", "drive", "filesdl"
+                            ]):
+                                inner_links.append(h)
 
-                    sub_results = await cls._resolve_candidate_urls(inner_links, impersonate, visited, _depth)
-                    if sub_results:
-                        return cls._merge_resolved_results(sub_results, target_url)
-            except Exception as e:
-                print(f"[HBLINKS EXTRACT ERROR] {target_url}: {e}")
+                        sub_results = await cls._resolve_candidate_urls(inner_links, impersonate, visited, _depth)
+                        if sub_results:
+                            return cls._merge_resolved_results(sub_results, target_url)
+                        break
+                except Exception as e:
+                    print(f"[HBLINKS EXTRACT ERROR] (attempt {hb_attempt + 1}/2) {target_url}: {e}")
+                    if hb_attempt == 0:
+                        await asyncio.sleep(0.6)
             return empty_result
 
         # MultiCloudLinks & MultiDownload URL

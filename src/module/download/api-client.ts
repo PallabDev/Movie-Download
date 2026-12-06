@@ -439,7 +439,7 @@ async function resolveCandidateUrlToAliveServers(
     try {
         const res = await fetch(resolveUrl, {
             headers: { "Accept": "application/json" },
-            signal: AbortSignal.timeout(30000)
+            signal: AbortSignal.timeout(45000)
         });
         if (!res.ok) return { name: fallbackName, servers: [], fileSize: "" };
 
@@ -473,6 +473,15 @@ async function resolveCandidateUrlToAliveServers(
     }
 }
 
+function normalizeFormatKeySlug(key?: string): string {
+    return (key || "")
+        .toLowerCase()
+        .replace(/^format_/, "")
+        .replace(/\bepisode_0+(\d+)/g, "episode_$1")
+        .replace(/_+/g, "_")
+        .replace(/^_+|_+$/g, "");
+}
+
 function collectFormatMirrorsFromParsed(
     parsed: ParsedMediaDetails | null | undefined,
     qualityKey?: string,
@@ -485,7 +494,7 @@ function collectFormatMirrorsFromParsed(
         if (item.mirrorUrls) urls.push(...item.mirrorUrls);
     };
 
-    const normKey = (qualityKey || "").toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+    const normKey = normalizeFormatKeySlug(qualityKey);
     const items: Array<{ qualityKey?: string; linkUrl?: string; mirrorUrls?: string[] }> = [
         ...(parsed.movieFormats || []),
         ...(parsed.seriesBatches || []),
@@ -493,7 +502,7 @@ function collectFormatMirrorsFromParsed(
     ];
 
     for (const item of items) {
-        const itemKeyNorm = (item.qualityKey || "").toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+        const itemKeyNorm = normalizeFormatKeySlug(item.qualityKey);
         const matchesLink = Boolean(linkUrl && (item.linkUrl === linkUrl || item.mirrorUrls?.includes(linkUrl)));
         const matchesKey = Boolean(normKey && itemKeyNorm && (itemKeyNorm === normKey || itemKeyNorm.startsWith(normKey + "_") || normKey.startsWith(itemKeyNorm + "_")));
         if (matchesLink || matchesKey) {
@@ -521,13 +530,13 @@ function findMatchingDownloadKeys(downloads: Record<string, DownloadServer[]>, q
     }
 
     if (qualityKey) {
-        const normTarget = qualityKey.toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+        const normTarget = normalizeFormatKeySlug(qualityKey);
         const epMatch = normTarget.match(/^episode_(\d+)_([a-z0-9]+)/);
         const resMatch = qualityKey.match(/\b(2160p|4k|1080p|720p|480p)\b/i);
         const isBatch = qualityKey.toLowerCase().includes("batch");
 
         for (const k of keys) {
-            const normK = k.toLowerCase().replace(/\bepisode_0+(\d+)/, "episode_$1");
+            const normK = normalizeFormatKeySlug(k);
             if (normK === normTarget || normK.startsWith(normTarget) || normTarget.startsWith(normK)) {
                 matched.add(k);
             } else if (epMatch) {
@@ -668,6 +677,25 @@ export async function resolveSpecificFormatLink(
 
             if (allAliveServers.length === 0 && candidateUrls.length > 0) {
                 await tryCandidateBatch(candidateUrls);
+            }
+
+            // If exact format link still failed (e.g. mediator/host down), try sibling same-resolution movie/batch mirrors from page
+            if (allAliveServers.length === 0 && fullDetails?.downloads) {
+                const normTarget = normalizeFormatKeySlug(qualityKey);
+                const resMatch = (qualityKey || "").match(/\b(2160p|4k|1080p|720p|480p)\b/i);
+                const isEp = /^episode_/.test(normTarget);
+                const isBatch = normTarget.includes("batch");
+                if (!isEp && resMatch) {
+                    const resToken = resMatch[1].toLowerCase();
+                    const siblingKeys = Object.keys(fullDetails.downloads).filter(k => {
+                        const nk = normalizeFormatKeySlug(k);
+                        return nk.includes(resToken) && (!isBatch || nk.includes("batch"));
+                    });
+                    const siblingUrls = siblingKeys.flatMap(k => (fullDetails.downloads[k] || []).map(s => s.download_url).filter(Boolean));
+                    if (siblingUrls.length > 0) {
+                        await tryCandidateBatch(siblingUrls);
+                    }
+                }
             }
         } catch (err: any) {
             console.warn(`[DL-API] Full page fallback error for ${targetUrl}: ${err?.message}`);
