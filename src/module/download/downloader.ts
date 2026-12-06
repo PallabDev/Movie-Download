@@ -1078,7 +1078,11 @@ export async function downloadHttpStream(
 
         const fastHealthy = results
             .filter(r => !r.error && !r.isHtml && r.bytesPerSec > 0)
-            .sort((a, b) => b.bytesPerSec - a.bytesPerSec)
+            .sort((a, b) => {
+                // Parallel 4-conn Range + resume reliability strongly beats non-Range single-stream (e.g. Google CDN stalls)
+                if (a.supportsRange !== b.supportsRange) return a.supportsRange ? -1 : 1;
+                return b.bytesPerSec - a.bytesPerSec;
+            })
             .map(r => r.srv);
         const fastSet = new Set(fastHealthy.map(s => s.download_url));
         const untestedOrFallback = serverList.filter(s => !fastSet.has(s.download_url) && !probedMap.get(s.download_url)?.isHtml && !probedMap.get(s.download_url)?.error);
