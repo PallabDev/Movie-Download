@@ -603,10 +603,15 @@ class CloudflareScraper:
     def is_intermediate_url(cls, url: str) -> bool:
         if not url or cls._is_homepage_or_nav_url(url):
             return False
-        u = url.lower()
-        if any(cdn in u for cdn in ["video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev", "r2.dev", "r2.cloudflarestorage.com", "storage.googleapis.com"]):
+        parsed = urllib.parse.urlparse(url.strip())
+        host_path = f"{parsed.netloc}{parsed.path}".lower()
+        if "dl.php" in host_path:
+            return True
+        if (parsed.netloc.lower().startswith("gpdl.") or ".workers.dev" in parsed.netloc.lower()) and "id=" in (parsed.query or "").lower():
+            return True
+        if any(cdn in host_path for cdn in ["video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev", "r2.dev", "r2.cloudflarestorage.com", "storage.googleapis.com"]):
             return False
-        return any(gw in u for gw in cls.GATEWAY_DOMAINS)
+        return any(gw in host_path for gw in cls.GATEWAY_DOMAINS)
 
     @classmethod
     def _is_valid_download_gateway_url(cls, href: str) -> bool:
@@ -1129,13 +1134,44 @@ class CloudflareScraper:
         return cur_url if cur_url != link_url else link_url
 
     @staticmethod
+    def _unwrap_dl_wrapper_url(url: str) -> str:
+        cur = (url or "").strip()
+        for _ in range(2):
+            if not cur:
+                break
+            try:
+                parsed = urllib.parse.urlparse(cur)
+                if "dl.php" in parsed.path.lower() or "cryptonewz." in parsed.netloc.lower():
+                    qs = urllib.parse.parse_qs(parsed.query)
+                    inner = (qs.get("link") or [None])[0]
+                    if inner and inner.startswith("http"):
+                        cur = urllib.parse.unquote(inner).strip()
+                        continue
+            except Exception:
+                pass
+            break
+        return cur
+
+    @staticmethod
     def _is_direct_cdn_url(url: str) -> bool:
-        u = (url or "").lower()
-        return any(k in u for k in [
+        raw = (url or "").strip()
+        if not raw:
+            return False
+        parsed = urllib.parse.urlparse(raw)
+        host = parsed.netloc.lower()
+        path = parsed.path.lower()
+        host_path = f"{host}{path}"
+        query = (parsed.query or "").lower()
+        # Never treat dl.php HTML generator wrappers or gpdl/workers ?id= redirectors as direct binary CDNs
+        if "dl.php" in path or "cryptonewz." in host:
+            return False
+        if ("gpdl." in host or "workers.dev" in host) and "id=" in query:
+            return False
+        return any(k in host_path for k in [
             "video-downloads.googleusercontent.com", "pixeldrain.com/api/file", "workers.dev",
-            "r2.dev", "pub-", "r2.cloudflarestorage.com", "storage.googleapis.com", "gpdl.",
+            "r2.dev", "pub-", "r2.cloudflarestorage.com", "storage.googleapis.com",
             "fsl-", "fsl.", "s3.amazonaws.com"
-        ]) or bool(re.search(r'\.(?:mkv|mp4|zip|rar|7z)(?:$|[?#])|response-content-disposition=', u))
+        ]) or bool(re.search(r'\.(?:mkv|mp4|zip|rar|7z)$', path) or "response-content-disposition=" in query)
 
     @classmethod
     def _merge_resolved_results(
@@ -1216,7 +1252,9 @@ class CloudflareScraper:
         max_bytes: int = 1024 * 1024,
     ) -> Dict[str, Any]:
         """Follows redirects hop-by-hop without downloading large files; stops immediately on binary streams/CDNs."""
-        cur_url = url
+        cur_url = cls._unwrap_dl_wrapper_url(url)
+        if cls._is_direct_cdn_url(cur_url):
+            return {"status": 200, "url": cur_url, "direct_file_url": cur_url, "text": "", "headers": {}}
         req_headers = {**headers, "Range": f"bytes=0-{max_bytes - 1}"}
 
         for _ in range(6):
@@ -1225,7 +1263,7 @@ class CloudflareScraper:
             hdrs = {str(k).lower(): str(v) for k, v in (r.headers or {}).items()}
             location = hdrs.get("location")
             if status in (301, 302, 303, 307, 308) and location:
-                nxt = urllib.parse.urljoin(cur_url, location)
+                nxt = cls._unwrap_dl_wrapper_url(urllib.parse.urljoin(cur_url, location))
                 if cls._is_homepage_or_nav_url(nxt):
                     return {"status": status, "url": nxt, "direct_file_url": None, "text": "", "headers": hdrs}
                 if cls._is_direct_cdn_url(nxt):
@@ -1248,7 +1286,8 @@ class CloudflareScraper:
                 except (ValueError, TypeError):
                     total_size = 0
 
-            is_binary_stream = (
+            is_html_resp = ("html" in ctype or "xhtml" in ctype) and "attachment" not in cdisp
+            is_binary_stream = (not is_html_resp) and (
                 "attachment" in cdisp
                 or total_size > 2 * max_bytes
                 or (ctype and not any(t in ctype for t in ["html", "json", "text/plain", "javascript", "xml", "xhtml"]))
@@ -1315,7 +1354,9 @@ class CloudflareScraper:
         if cls._is_homepage_or_nav_url(target_url) or any(m in url_lower for m in ["greenmotors.", "greenmount.", "cloud.unblockedgames"]):
             return empty_result
 
-        # Direct CDN fast-path
+        # Direct CDN fast-path (unwrap dl.php / gpdl / workers ?id= redirectors cleanly first)
+        target_url = cls._unwrap_dl_wrapper_url(target_url)
+        url_lower = target_url.lower()
         if cls._is_direct_cdn_url(url_lower):
             return {
                 "source_url": target_url,
@@ -1329,6 +1370,27 @@ class CloudflareScraper:
                 "total_servers": 1,
                 "is_streamable": True
             }
+
+        if ("gpdl." in url_lower or ".workers.dev" in url_lower) and "id=" in url_lower:
+            try:
+                async with AsyncSession(impersonate=impersonate, verify=False) as session:
+                    res_gpdl = await cls._safe_fetch_page_or_file(session, target_url, headers, timeout=12)
+                    resolved_cdn = res_gpdl.get("direct_file_url") or cls._unwrap_dl_wrapper_url(res_gpdl.get("url", ""))
+                    if resolved_cdn and resolved_cdn != target_url and cls._is_direct_cdn_url(resolved_cdn):
+                        return {
+                            "source_url": target_url,
+                            "filename": "Direct Download File",
+                            "final_downloads": [{
+                                "server_name": "Download [Server : 10Gbps]",
+                                "server_type": "⚡ Server : 10Gbps High Speed (Google CDN)",
+                                "download_url": resolved_cdn,
+                                "file_size": ""
+                            }],
+                            "total_servers": 1,
+                            "is_streamable": True
+                        }
+            except Exception as gpdl_err:
+                print(f"[SCRAPER] gpdl/worker redirect unwrap warning: {gpdl_err}")
 
         # HBLinks URL (e.g. hblinks.lol/archives/...) — resolve ALL mirrors concurrently
         if "hblinks." in url_lower:
@@ -1735,7 +1797,7 @@ class CloudflareScraper:
                         if "hubcloud.php" in href_lower or href in gen_links:
                             continue
 
-                        if ("pixel.hubcloud" in href_lower or "10gbps" in text_lower or "pixelserver" in text_lower) and ("id=" in href_lower or "pixel" in href_lower):
+                        if ("pixel.hubcloud" in href_lower or "gpdl." in href_lower or "10gbps" in text_lower or "pixelserver" in text_lower or (".workers.dev" in href_lower and "id=" in href_lower)) and ("id=" in href_lower or "pixel" in href_lower or "dl.php" in href_lower):
                             pending_probing.append(("pixel", href, text))
                             continue
 

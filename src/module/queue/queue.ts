@@ -494,7 +494,9 @@ export function createDownloadWorker() {
             }
 
             // Auto-recover from enabled scrapers if no links exist (e.g. retried after restart or expired URLs)
+            let ranScraperRecovery = false;
             if (servers.length === 0) {
+                ranScraperRecovery = true;
                 servers = await recoverServersViaScraperSearch(data);
             }
 
@@ -609,37 +611,57 @@ export function createDownloadWorker() {
             activeJobSignals.set(data.requestId, signalInfo);
 
             let lastDbUpdateTime = 0;
-
-            const dlResult = await downloadHttpStream(
-                servers,
-                targetPath,
-                (prog: DownloadProgress) => {
-                    const now = Date.now();
-                    // Update database every 3 seconds to avoid DB write thrashing
-                    if (now - lastDbUpdateTime >= 3000) {
-                        lastDbUpdateTime = now;
-                        updateDB(data.requestId, {
-                            progress: prog.percent,
-                            speed: prog.speed,
-                            eta: prog.eta,
-                            fileSize: prog.totalStr,
-                            downloadPath: targetPath,
-                        }).catch(() => {});
-                    }
-
-                    // Broadcast real-time WebSocket progress
-                    broadcastDownloadProgress(data.requestId, {
-                        title: data.title,
-                        percent: prog.percent,
+            const handleDownloadProgress = (prog: DownloadProgress) => {
+                const now = Date.now();
+                // Update database every 3 seconds to avoid DB write thrashing
+                if (now - lastDbUpdateTime >= 3000) {
+                    lastDbUpdateTime = now;
+                    updateDB(data.requestId, {
+                        progress: prog.percent,
                         speed: prog.speed,
                         eta: prog.eta,
-                        downloaded: prog.downloadedStr,
-                        total: prog.totalStr,
-                        status: "downloading"
-                    });
-                },
-                abortController.signal
+                        fileSize: prog.totalStr,
+                        downloadPath: targetPath,
+                    }).catch(() => {});
+                }
+
+                // Broadcast real-time WebSocket progress
+                broadcastDownloadProgress(data.requestId, {
+                    title: data.title,
+                    percent: prog.percent,
+                    speed: prog.speed,
+                    eta: prog.eta,
+                    downloaded: prog.downloadedStr,
+                    total: prog.totalStr,
+                    status: "downloading"
+                });
+            };
+
+            let dlResult = await downloadHttpStream(
+                servers,
+                targetPath,
+                handleDownloadProgress,
+                abortController.signal,
+                { resetStalePartialOnSwitch: shouldForceRefresh }
             );
+
+            // Live failover recovery: if all initial/retried servers failed mid-stream or were dead HTML, search alternate mirrors once before failing
+            if (!dlResult.success && !signalInfo.paused && !signalInfo.cancelled && !ranScraperRecovery) {
+                const failedUrls = new Set(servers.map(s => s.download_url));
+                console.log(`[WORKER RECOVERY] Initial servers failed for "${data.title}" (${dlResult.error}). Searching scrapers for fresh working mirrors...`);
+                const fallbackServers = await recoverServersViaScraperSearch(data);
+                const freshFallback = fallbackServers.filter(s => s.download_url && !failedUrls.has(s.download_url));
+                const nextPool = freshFallback.length > 0 ? freshFallback : fallbackServers;
+                if (nextPool.length > 0) {
+                    dlResult = await downloadHttpStream(
+                        nextPool,
+                        targetPath,
+                        handleDownloadProgress,
+                        abortController.signal,
+                        { resetStalePartialOnSwitch: true }
+                    );
+                }
+            }
 
             activeJobTargetPaths.delete(data.requestId);
             if (!dlResult.success) {

@@ -3,6 +3,8 @@
  * Search and resolve 10Gbps CDN download links for movies and TV series
  */
 
+import http from "node:http";
+import https from "node:https";
 import { safeReadJson } from "../../common/utils/http.js";
 
 export const DL_API_BASE_URL = process.env.DL_API_BASE_URL || "http://localhost:8000";
@@ -258,8 +260,11 @@ export async function getDownloadLinks(targetUrl: string, bypassCache = false, m
 }
 
 const DIRECT_CDN_URL_REGEX = /video-downloads\.googleusercontent\.com|pixeldrain\.com\/api\/file|r2\.cloudflarestorage\.com|workers\.dev|r2\.dev|pub-|storage\.googleapis\.com/i;
-const INTERMEDIATE_GATEWAY_REGEX = /hubcloud|hubdrive|hubcdn|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hdstream4u|hblinks|multicloudlinks|multidownload|gamerxyt|gdflix|gdirect|filepress|nexdrive|drive|\/packs\/|\/file\//i;
+const INTERMEDIATE_GATEWAY_REGEX = /hubcloud|hubdrive|hubcdn|greenmount|greenmotors|unblockedgames|leechpro|modpro|links\.|techmny|fastdl|fast-dl|vcloud|hdstream4u|hblinks|multicloudlinks|multidownload|gamerxyt|gdflix|gdirect|filepress|nexdrive|drive|\/packs\/|\/file\/|dl\.php|cryptonewz/i;
 const MEDIATOR_ONLY_REGEX = /greenmotors|greenmount|unblockedgames/i;
+
+const verifyHttpAgent = new http.Agent({ keepAlive: true, maxSockets: 16, family: 4 } as any);
+const verifyHttpsAgent = new https.Agent({ keepAlive: true, maxSockets: 16, family: 4 } as any);
 
 function isBareHomepageUrl(url: string): boolean {
     if (!url) return true;
@@ -271,37 +276,140 @@ function isBareHomepageUrl(url: string): boolean {
     }
 }
 
+function getHostAndPath(url: string): { host: string; path: string; search: string } | null {
+    try {
+        const p = new URL(url.trim());
+        return { host: p.hostname.toLowerCase(), path: p.pathname.toLowerCase(), search: p.search.toLowerCase() };
+    } catch {
+        return null;
+    }
+}
+
 function isIntermediateGatewayUrl(url: string): boolean {
-    return Boolean(url && INTERMEDIATE_GATEWAY_REGEX.test(url) && !DIRECT_CDN_URL_REGEX.test(url));
+    if (!url) return false;
+    const parts = getHostAndPath(url);
+    if (!parts) return INTERMEDIATE_GATEWAY_REGEX.test(url) && !DIRECT_CDN_URL_REGEX.test(url);
+    const hostPath = `${parts.host}${parts.path}`;
+    if (parts.path.includes("dl.php") || parts.host.includes("cryptonewz")) return true;
+    if ((parts.host.startsWith("gpdl.") || parts.host.endsWith(".workers.dev")) && parts.search.includes("id=")) return true;
+    return INTERMEDIATE_GATEWAY_REGEX.test(hostPath) && !DIRECT_CDN_URL_REGEX.test(hostPath);
 }
 
 function isDirectCdnStreamUrl(url: string): boolean {
-    return Boolean(url && DIRECT_CDN_URL_REGEX.test(url));
+    if (!url) return false;
+    const parts = getHostAndPath(url);
+    if (!parts) return DIRECT_CDN_URL_REGEX.test(url);
+    const hostPath = `${parts.host}${parts.path}`;
+    if (parts.path.includes("dl.php") || parts.host.includes("cryptonewz")) return false;
+    if ((parts.host.startsWith("gpdl.") || parts.host.endsWith(".workers.dev")) && parts.search.includes("id=")) return false;
+    return DIRECT_CDN_URL_REGEX.test(hostPath);
+}
+
+function probeServerIpv4(
+    rawUrl: string,
+    maxRedirects = 5,
+    timeoutMs = 5000
+): Promise<{ ok: boolean; statusCode: number; finalUrl: string; contentType: string; supportsRange: boolean; error?: string }> {
+    return new Promise((resolveProbe) => {
+        let settled = false;
+        let activeReq: http.ClientRequest | null = null;
+        const done = (res: { ok: boolean; statusCode: number; finalUrl: string; contentType: string; supportsRange: boolean; error?: string }) => {
+            if (settled) return;
+            settled = true;
+            resolveProbe(res);
+        };
+
+        const timer = setTimeout(() => {
+            try { activeReq?.destroy(); } catch {}
+            done({ ok: false, statusCode: 0, finalUrl: rawUrl, contentType: "", supportsRange: false, error: "Probe timeout" });
+        }, timeoutMs);
+
+        const step = (targetUrl: string, hopsLeft: number) => {
+            const unwrapped = normalizeDirectStreamUrl(targetUrl);
+            let parsed: URL;
+            try {
+                parsed = new URL(unwrapped);
+            } catch (e: any) {
+                clearTimeout(timer);
+                return done({ ok: false, statusCode: 0, finalUrl: unwrapped, contentType: "", supportsRange: false, error: e?.message || "Invalid URL" });
+            }
+
+            const isHttps = parsed.protocol === "https:";
+            const transport = isHttps ? https : http;
+            const agent = isHttps ? verifyHttpsAgent : verifyHttpAgent;
+
+            const req = transport.get(
+                parsed,
+                {
+                    agent,
+                    family: 4,
+                    headers: {
+                        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+                        "Range": "bytes=0-0",
+                        "Accept": "*/*"
+                    }
+                },
+                (res) => {
+                    const code = res.statusCode || 0;
+                    const loc = res.headers.location;
+                    if ([301, 302, 303, 307, 308].includes(code) && loc && hopsLeft > 0) {
+                        res.resume();
+                        const nxt = normalizeDirectStreamUrl(new URL(loc, parsed).toString());
+                        step(nxt, hopsLeft - 1);
+                        return;
+                    }
+                    res.destroy();
+                    clearTimeout(timer);
+                    const ct = String(res.headers["content-type"] || "").toLowerCase();
+                    const cd = String(res.headers["content-disposition"] || "").toLowerCase();
+                    const isHtml = (ct.includes("text/html") || ct.includes("xhtml")) && !cd.includes("attachment");
+                    const supportsRange = code === 206 || String(res.headers["accept-ranges"] || "").toLowerCase() === "bytes";
+                    const alive = (code >= 200 && code < 400 && !isHtml) || (code === 403 && parsed.hostname.includes("cloudflarestorage.com"));
+                    done({
+                        ok: alive,
+                        statusCode: code,
+                        finalUrl: unwrapped,
+                        contentType: ct,
+                        supportsRange,
+                        error: isHtml ? `HTML page (${ct})` : (code >= 400 ? `HTTP ${code}` : undefined)
+                    });
+                }
+            );
+            activeReq = req;
+            req.on("error", (err) => {
+                clearTimeout(timer);
+                done({ ok: false, statusCode: 0, finalUrl: unwrapped, contentType: "", supportsRange: false, error: err?.message || "Network error" });
+            });
+        };
+
+        step(rawUrl, maxRedirects);
+    });
 }
 
 async function verifyServersAlive(servers: DownloadServer[]): Promise<DownloadServer[]> {
     const aliveServers: DownloadServer[] = [];
     await Promise.all(servers.map(async s => {
         if (!s.download_url || isBareHomepageUrl(s.download_url) || MEDIATOR_ONLY_REGEX.test(s.download_url)) return;
-        try {
-            const headRes = await fetch(s.download_url, {
-                method: "HEAD",
-                headers: { "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36" },
-                signal: AbortSignal.timeout(3500)
+        const normalizedInput = normalizeDirectStreamUrl(s.download_url);
+        const probe = await probeServerIpv4(normalizedInput, 5, 5000);
+        if (probe.ok) {
+            aliveServers.push({
+                ...s,
+                download_url: probe.finalUrl || normalizedInput
             });
-            if (headRes.status === 404 || headRes.status === 410 || headRes.status >= 500) {
-                console.warn(`[DL-API] Upstream server file is deleted/dead (${headRes.status}): ${s.download_url}`);
-            } else {
-                aliveServers.push(s);
-            }
-        } catch (err: any) {
-            if (/pixeldrain\.com/i.test(s.download_url)) {
-                console.warn(`[DL-API] Pixeldrain stream connection failed (${err.message}): ${s.download_url}`);
-            } else {
-                // Keep Google CDN / Cloudflare workers on timeout / network quirks as potential fallback
-                aliveServers.push(s);
-            }
+            return;
         }
+        // Explicitly drop deleted 404/410, 5xx errors, and HTML wrapper pages without media streams
+        if (probe.statusCode === 404 || probe.statusCode === 410 || probe.statusCode >= 500 || (probe.error && probe.error.startsWith("HTML page"))) {
+            console.warn(`[DL-API] Dropping dead/HTML upstream mirror (${probe.error || probe.statusCode}): ${s.download_url.slice(0, 90)}`);
+            return;
+        }
+        if (/pixeldrain\.com/i.test(normalizedInput)) {
+            console.warn(`[DL-API] Pixeldrain stream probe failed (${probe.error}): ${normalizedInput}`);
+            return;
+        }
+        // Keep other transient-timeout CDN mirrors as last-resort fallback
+        aliveServers.push({ ...s, download_url: probe.finalUrl || normalizedInput });
     }));
     return aliveServers;
 }
@@ -524,7 +632,8 @@ export async function resolveSpecificFormatLink(
     // 2. Direct single-link fast resolution (if linkUrl provided and not already tried)
     if (linkUrl && !triedCandidateUrls.has(linkUrl.trim())) {
         await tryCandidateBatch([linkUrl]);
-        if (allAliveServers.length > 0) {
+        const hasFastRangeCdn = allAliveServers.some(s => /r2\.cloudflarestorage\.com|r2\.dev|cdn\.cocktail|cdn\.bunker|cdn\.pongala/i.test(s.download_url || ""));
+        if (allAliveServers.length > 0 && (hasFastRangeCdn || !targetUrl)) {
             return { name: resolvedName, servers: sortServersByPriority(allAliveServers), fileSize: resolvedSize };
         }
     }
@@ -532,7 +641,7 @@ export async function resolveSpecificFormatLink(
     // 3. Full page fallback: query /download WITHOUT failed link_url so scraper returns ALL page options & mirrors
     if (targetUrl) {
         try {
-            const fullDetails = await getDownloadLinks(targetUrl, true, 1);
+            const fullDetails = await getDownloadLinks(targetUrl, allAliveServers.length === 0, 1);
             if (fullDetails?.name) resolvedName = fullDetails.name;
 
             let candidateUrls: string[] = [];
@@ -589,29 +698,45 @@ export async function resolveSpecificFormatLink(
  */
 export function normalizeDirectStreamUrl(url: string): string {
     if (!url) return url;
-    // Extract direct Google link if wrapped in gamerxyt.com/dl.php?link=
-    if (url.includes("dl.php?link=")) {
-        const parts = url.split("link=");
-        if (parts.length > 1) {
-            const inner = decodeURIComponent(parts.slice(1).join("link="));
-            if (inner.startsWith("http")) return inner;
+    let cur = url.trim();
+    for (let hop = 0; hop < 2; hop++) {
+        // Extract inner direct link if wrapped in dl.php?link=... (gamerxyt, cryptonewz, etc.)
+        if (/dl\.php/i.test(cur) || /[?&]link=https?(?:%3A|:)/i.test(cur)) {
+            try {
+                const parsed = new URL(cur);
+                const innerParam = parsed.searchParams.get("link");
+                if (innerParam && innerParam.startsWith("http")) {
+                    cur = innerParam.trim();
+                    continue;
+                }
+            } catch {
+                const parts = cur.split("link=");
+                if (parts.length > 1) {
+                    const inner = decodeURIComponent(parts.slice(1).join("link=").split("&")[0]);
+                    if (inner.startsWith("http")) {
+                        cur = inner.trim();
+                        continue;
+                    }
+                }
+            }
         }
+        break;
     }
     // Convert pixeldrain /u/ID to direct streamable API endpoint /api/file/ID
-    const pdMatch = url.match(/pixeldrain\.(?:dev|com)\/u\/([a-zA-Z0-9_-]+)/i);
+    const pdMatch = cur.match(/pixeldrain\.(?:dev|com)\/u\/([a-zA-Z0-9_-]+)/i);
     if (pdMatch) {
         return `https://pixeldrain.com/api/file/${pdMatch[1]}`;
     }
-    return url;
+    return cur;
 }
 
 /**
  * Sorts server list by speed and reliability priority:
- * 1. Google 10Gbps Video CDN (*.googleusercontent.com, *.googleapis.com)
- * 2. Cloudflare R2 / Workers CDN (*.r2.cloudflarestorage.com, *.r2.dev, *.workers.dev)
- * 3. Fast direct CDNs (cdn.cocktail.beer, cdn.bunker.monster, cdn.pongala.life)
- * 4. Pixeldrain (pixeldrain.com/api/file)
- * 5. Other Direct Servers
+ * 1. Cloudflare R2 / FSL Direct Range CDNs (*.r2.cloudflarestorage.com, *.r2.dev) - supports 4-conn parallel Range + resume
+ * 2. Fast direct Range CDNs (cdn.cocktail.beer, cdn.bunker.monster, cdn.pongala.life)
+ * 3. Cloudflare Workers direct endpoints (*.workers.dev without ?id= redirector)
+ * 4. Google Video CDN (*.googleusercontent.com, *.googleapis.com) - fast initial burst but no Range resume
+ * 5. Pixeldrain (/api/file) & Other Direct Servers
  */
 export function sortServersByPriority(servers: DownloadServer[]): DownloadServer[] {
     if (!servers || !Array.isArray(servers)) return [];
@@ -622,22 +747,23 @@ export function sortServersByPriority(servers: DownloadServer[]): DownloadServer
         const type = (srv.server_type || "").toLowerCase();
         const url = (srv.download_url || "").toLowerCase();
 
-        if (url.includes("googleusercontent.com") || url.includes("googleapis.com")) score += 130;
-        if (url.includes("r2.cloudflarestorage.com") || url.includes("r2.dev")) score += 110;
-        else if (url.includes("workers.dev")) score += url.includes("?id=") ? 45 : 85;
-        if (url.includes("cdn.cocktail.beer") || url.includes("cdn.bunker.monster") || url.includes("cdn.pongala.life")) score += 90;
+        if (url.includes("r2.cloudflarestorage.com") || url.includes("r2.dev")) score += 160;
+        if (url.includes("cdn.cocktail.beer") || url.includes("cdn.bunker.monster") || url.includes("cdn.pongala.life")) score += 130;
+        if (url.includes("workers.dev")) score += url.includes("?id=") ? -40 : 100;
+        if (url.includes("googleusercontent.com") || url.includes("googleapis.com")) score += 80;
+        if (url.includes("dl.php")) score -= 60;
 
-        if (name.includes("fslv2")) score += 110;
-        else if (name.includes("fsl")) score += 45;
-        else if (type.includes("fast cdn")) score += 50;
+        if (name.includes("fslv2")) score += 45;
+        else if (name.includes("fsl")) score += 25;
+        else if (type.includes("fast cdn")) score += 20;
 
-        if (url.includes("t3apac") || url.includes("apac")) score += 25;
-        else if (url.includes("t3weur") || url.includes("t3bweur") || url.includes("t3wnam")) score -= 25;
+        if (url.includes("t3apac") || url.includes("apac")) score += 15;
+        else if (url.includes("t3weur") || url.includes("t3bweur") || url.includes("t3wnam")) score -= 15;
 
-        if (name.includes("10gbps") || type.includes("10gbps")) score += 35;
-        if (url.includes("pixeldrain")) score += 60;
-        if (url.includes("hubcdn") || url.includes("fuckingfast")) score += 40;
-        if (url.includes("hubcloud")) score += 30;
+        if (name.includes("10gbps") || type.includes("10gbps")) score += 10;
+        if (url.includes("pixeldrain")) score += 75;
+        if (url.includes("hubcdn") || url.includes("fuckingfast")) score += 35;
+        if (url.includes("hubcloud")) score += 20;
         if (url.includes("hubdrive")) score += 10;
 
         return { srv, score };

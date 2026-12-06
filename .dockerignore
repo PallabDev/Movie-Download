@@ -8,3 +8,10 @@ bot-session
 .DS_Store
 download
 download/**
+services
+services/**
+.agents
+.agents/**
+skills-lock.json
+scratch
+test
